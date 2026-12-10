@@ -73,6 +73,7 @@ KEEP_LATIN = {
     "pdf",
     "sms",
     "wagtail",
+    "fish",  # the FISH test (HER2), a Latin abbreviation in uz and ru alike
 }
 
 _LETTERS = {
@@ -125,6 +126,7 @@ PROTECTED_RE = re.compile(
     r"|https?://\S+|www\.\S+"  # URLs
     r"|[\w.+-]+@[\w-]+\.[\w.-]+"  # e-mail addresses
     r"|&#?\w+;"  # HTML entities
+    r"|\w*_\w*"  # user names / identifiers (shavkat_musinov — a Telegram title without its @)
 )
 TSIYA_RE = re.compile(r"ts(?=i[yo])")
 # Django autoescape writes ' as &#x27; — inside a word it is an apostrophe, not an entity (EA-11)
@@ -280,6 +282,7 @@ SKIP_ELEMENT_RE = re.compile(
     r"""^<(?:code|pre|kbd|samp|textarea)\b|\stranslate=["']no["']|\sdata-no-translit\b""",
     re.IGNORECASE,
 )
+NO_TRANSLIT_RE = re.compile(r"""\stranslate=["']no["']|\sdata-no-translit\b""", re.IGNORECASE)
 TAG_NAME_RE = re.compile(r"^</?\s*([a-zA-Z][a-zA-Z0-9-]*)")
 VOID_TAGS = {
     "area",
@@ -324,7 +327,8 @@ def transliterate_html(html: str, convert: Callable[[str], str] | None = None) -
 
     Converted: text nodes, alt/title/aria-label/placeholder, description/OpenGraph meta content,
     string values in JSON data islands and JSON-LD. Untouched: markup, URLs, <script>/<style>
-    code, comments, <code>/<pre>/<kbd>/<samp>/<textarea>, and every element (with its subtree)
+    code, comments, <code>/<pre>/<kbd>/<samp>/<textarea> content (a textarea's placeholder is
+    converted), and every element (with its subtree)
     carrying `translate="no"` or `data-no-translit`.
     """
     convert = convert or transliterate
@@ -362,6 +366,10 @@ def transliterate_html(html: str, convert: Callable[[str], str] | None = None) -
             out.append(token)
             continue
         if SKIP_ELEMENT_RE.search(token):
+            if name == "textarea" and not NO_TRANSLIT_RE.search(token):
+                token = TEXT_ATTR_RE.sub(
+                    attr_sub, token
+                )  # its placeholder is UI text, its value not
             if not self_closing:
                 skip.append(name)
             out.append(token)

@@ -5,7 +5,7 @@
    States: library upload (HTML5 <video> with poster + VTT), external provider (iframe;
    Instagram/TikTok behind a click-to-load facade), not ready (placeholder text).
    --------------------------------------------------------------------------- {% endcomment %}
-{% load i18n wagtailcore_tags wagtailimages_tags %}
+{% load i18n wagtailcore_tags wagtailimages_tags core_tags %}
 <figure class="video{% if embed.vertical or video.is_vertical %} video--vertical{% endif %}">
   {% if video and not video.is_external %}
     {% if video.is_ready %}
@@ -15,7 +15,7 @@
           {% if r720.url %}<source src="{{ r720.url }}" type="video/mp4">{% endif %}
           {% if r480.url %}<source src="{{ r480.url }}" type="video/mp4">{% endif %}
         {% endwith %}
-        {% if video.subtitles_uz %}<track kind="subtitles" srclang="uz" label="Oʻzbekcha" src="{{ video.subtitles_uz.url }}" {% if LANGUAGE_CODE == "uz" %}default{% endif %}>{% endif %}
+        {% if video.subtitles_uz %}<track kind="subtitles" srclang="uz" label="{% language_name 'uz' %}" src="{{ video.subtitles_uz.url }}" {% if LANGUAGE_CODE == "uz" %}default{% endif %}>{% endif %}
         {% if video.subtitles_ru %}<track kind="subtitles" srclang="ru" label="Русский" src="{{ video.subtitles_ru.url }}" {% if LANGUAGE_CODE == "ru" %}default{% endif %}>{% endif %}
       </video>
     {% else %}

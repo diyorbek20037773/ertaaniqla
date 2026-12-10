@@ -8,7 +8,7 @@ import re
 import pytest
 from django.test import Client, override_settings
 
-from apps.core.uzcyrl import transliterate
+from apps.core.uzcyrl import transliterate, transliterate_html
 from apps.core.uzlatin2027 import (
     LAW_IN_FORCE,
     convert,
@@ -186,5 +186,45 @@ def test_cyrillic_and_russian_pages_are_untouched(seeded, client: Client) -> Non
         oz_on = client.get("/oz/" + PAGE[4:]).content.decode()
         ru = client.get("/ru/").content.decode()
     assert "Кўкрак" in oz_on
-    assert re.sub(r'nonce="[^"]*"', "", oz_on) == re.sub(r'nonce="[^"]*"', "", oz_off)
-    assert not re.search(r"[ÖöĞğŞşÇç]", _visible(ru))
+    # the only difference: the switcher names the Latin version in its own (2027) spelling
+    assert 'title="Özbekça"' in oz_on
+
+    def same(html: str) -> str:
+        return re.sub(r'nonce="[^"]*"', "", html).replace("Özbekça", "Oʻzbekcha")
+
+    assert same(oz_on) == same(oz_off)
+    assert not re.search(r"[ÖöĞğŞşÇç]", _visible(ru).replace("Özbekça", ""))
+    assert 'title="Özbekça"' in ru
+
+
+def test_textarea_placeholder_is_converted_but_not_its_value() -> None:
+    html = '<textarea placeholder="Siz ham oʻz savolingizni qoldiring">mening shaharim</textarea>'
+    assert convert_html(html) == (
+        '<textarea placeholder="Siz ham öz savolingizni qoldiring">mening shaharim</textarea>'
+    )
+    assert "Сиз ҳам ўз саволингизни" in transliterate_html(html)
+    assert ">mening shaharim<" in transliterate_html(html)
+    kept = '<textarea translate="no" placeholder="oʻz">x</textarea>'
+    assert convert_html(kept) == kept
+
+
+def test_language_name_follows_the_switch() -> None:
+    from apps.core.templatetags.core_tags import language_name
+
+    with override_settings(UZ_LATIN_2027="on"):
+        assert language_name("uz") == "Özbekça"
+        assert language_name("ru") == "Русский"
+    with override_settings(UZ_LATIN_2027="off"):
+        assert language_name("uz") == "Oʻzbekcha"
+
+
+@pytest.mark.parametrize(
+    ("text", "kept"),
+    [
+        ("triatlonchi shavkat_musinov Germaniyada", "shavkat_musinov"),  # a user name, no @
+        ("IGX 2+ va FISH koʻrsatgich manfiy", "FISH"),  # the FISH test
+    ],
+)
+def test_names_and_abbreviations_stay_latin(text: str, kept: str) -> None:
+    assert kept in convert(text)
+    assert kept in transliterate(text)

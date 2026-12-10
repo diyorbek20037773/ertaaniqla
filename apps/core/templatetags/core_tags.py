@@ -243,6 +243,18 @@ def _kept_query(request: Any) -> str:
     return "?" + urlencode(kept) if kept else ""
 
 
+@register.simple_tag
+def language_name(code: str) -> str:
+    """A language's own name; Uzbek Latin follows the 2027 alphabet once it is on (D-115)."""
+    name = dict(settings.LANGUAGES).get(code, code)
+    if code == "uz":
+        from apps.core import uzlatin2027
+
+        if uzlatin2027.is_enabled():
+            return uzlatin2027.convert(str(name))
+    return str(name)
+
+
 def language_versions(context: dict[str, Any]) -> list[dict[str, Any]]:
     """Site versions for the switcher and hreflang: uz (Latin), uz-Cyrl (`/oz/`, D-049), ru.
 
@@ -259,7 +271,7 @@ def language_versions(context: dict[str, Any]) -> list[dict[str, Any]]:
     current = CYRILLIC_LANGUAGE_TAG if is_cyrillic_request(request) else _current_language()
     query = _kept_query(request)
     versions: list[dict[str, Any]] = []
-    for code, name in settings.LANGUAGES:
+    for code, _name in settings.LANGUAGES:
         if page is None and request is not None and getattr(request, "resolver_match", None):
             url = translate_url(request.path, code)  # app views: /uz/qidiruv/ ↔ /ru/poisk/
         else:
@@ -268,7 +280,7 @@ def language_versions(context: dict[str, Any]) -> list[dict[str, Any]]:
         versions.append(
             {
                 "code": code,
-                "name": name,
+                "name": language_name(code),
                 "url": url,
                 "keep": code == "uz",
                 "is_current": code == current,
