@@ -324,7 +324,7 @@ ertaaniqla/
 ### 4.4 URL scheme
 
 ```
-/                          → redirect to /uz/ (Accept-Language aware, cookie remembers)
+/                          → redirect to /uz/ (the switcher's cookie remembers ru; browser language ignored, D-116)
 /uz/ … /ru/ …              → i18n_patterns
 /uz/ayollar/…              /ru/zhenskiy/…
 /uz/bolalar/…              /ru/detskiy/…

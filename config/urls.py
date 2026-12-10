@@ -1,6 +1,6 @@
 """URL configuration (spec §4.4).
 
-/                       → language redirect (Accept-Language aware, cookie remembers)
+/                       → language redirect: the switcher's cookie, else /uz/ (D-116)
 /uz/… /ru/…             → i18n_patterns: wagtail pages, app views
 /cms/                   → Wagtail admin (2FA)
 /django-admin/          → superusers only

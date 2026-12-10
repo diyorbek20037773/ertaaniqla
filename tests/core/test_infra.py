@@ -28,9 +28,10 @@ def test_root_redirects_to_default_language(client: Client) -> None:
     assert response["Location"] == "/uz/"
 
 
-def test_root_honours_accept_language(client: Client) -> None:
-    response = client.get("/", HTTP_ACCEPT_LANGUAGE="ru-RU,ru;q=0.9")
-    assert response["Location"] == "/ru/"
+def test_root_ignores_the_browser_language(client: Client) -> None:
+    """Most devices in Uzbekistan are set to Russian; the site still opens in Uzbek (D-116)."""
+    for header in ("ru-RU,ru;q=0.9", "en-US,en;q=0.9", "uz-Cyrl,uz;q=0.9,ru;q=0.8"):
+        assert client.get("/", HTTP_ACCEPT_LANGUAGE=header)["Location"] == "/uz/"
 
 
 def test_root_honours_language_cookie_over_header(client: Client) -> None:
@@ -39,10 +40,18 @@ def test_root_honours_language_cookie_over_header(client: Client) -> None:
     assert response["Location"] == "/ru/"
 
 
-def test_root_honours_uzbek_cyrillic_preference(client: Client) -> None:
-    response = client.get("/", HTTP_ACCEPT_LANGUAGE="uz-Cyrl,uz;q=0.9,ru;q=0.8")
-    assert response["Location"] == "/oz/"
-    assert client.get("/", HTTP_ACCEPT_LANGUAGE="uz-Latn,uz-Cyrl;q=0.5")["Location"] == "/uz/"
+def test_root_ignores_an_unknown_cookie_value(client: Client) -> None:
+    client.cookies["lang"] = "en"
+    assert client.get("/", HTTP_ACCEPT_LANGUAGE="ru")["Location"] == "/uz/"
+
+
+@pytest.mark.django_db
+def test_unprefixed_url_goes_to_uzbek_not_the_browser_language(client: Client) -> None:
+    response = client.get("/ayollar/", HTTP_ACCEPT_LANGUAGE="ru-RU,ru;q=0.9")
+    assert response.status_code == 302
+    assert response["Location"] == "/uz/ayollar/"
+    client.cookies["lang"] = "ru"
+    assert client.get("/ayollar/", HTTP_ACCEPT_LANGUAGE="uz")["Location"] == "/ru/ayollar/"
 
 
 def test_root_ignores_unsupported_language(client: Client) -> None:

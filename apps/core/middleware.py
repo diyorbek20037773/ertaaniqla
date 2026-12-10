@@ -11,7 +11,9 @@ import uuid
 from collections.abc import Callable
 
 from django.conf import settings
-from django.http import HttpRequest, HttpResponse
+from django.http import HttpRequest, HttpResponse, HttpResponseBase
+from django.middleware.locale import LocaleMiddleware
+from django.utils import translation
 
 request_id_var: contextvars.ContextVar[str] = contextvars.ContextVar("request_id", default="-")
 
@@ -248,3 +250,31 @@ class UzLatin2027Middleware:
         if response.has_header("Content-Length"):
             response["Content-Length"] = str(len(response.content))
         return response
+
+
+# --- Uzbek Latin first, whatever the browser's language (D-116) ------------------------------
+
+
+def chosen_language(request: HttpRequest) -> str:
+    """The language a visitor picked in the switcher (the `lang` cookie), else Uzbek Latin.
+
+    The browser's Accept-Language is ignored on purpose: most devices in Uzbekistan are set to
+    Russian, and the client wants the site to open in Uzbek (Latin)."""
+    lang = request.COOKIES.get(settings.LANGUAGE_COOKIE_NAME, "")
+    supported = {code for code, _ in settings.LANGUAGES}
+    return lang if lang in supported else settings.LANGUAGE_CODE
+
+
+class DefaultLanguageLocaleMiddleware(LocaleMiddleware):
+    """Django's LocaleMiddleware, but a URL without a language prefix (`/ayollar/`) is sent to
+    the visitor's chosen language or `/uz/` — not to the browser's language (D-116). Pages
+    that are not language-prefixed (the CMS admin) keep Django's behaviour."""
+
+    def process_response(
+        self, request: HttpRequest, response: HttpResponseBase
+    ) -> HttpResponseBase:
+        if response.status_code == 404 and not translation.get_language_from_path(
+            request.path_info
+        ):
+            translation.activate(chosen_language(request))
+        return super().process_response(request, response)

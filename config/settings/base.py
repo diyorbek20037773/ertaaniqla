@@ -113,7 +113,7 @@ MIDDLEWARE = [
     "apps.core.middleware.UzLatin2027Middleware",  # /uz/ in the 2027 alphabet (D-115)
     "apps.core.middleware.UzCyrillicMiddleware",  # /oz/ = Uzbek Cyrillic view of /uz/ (D-049)
     "django.contrib.sessions.middleware.SessionMiddleware",
-    "django.middleware.locale.LocaleMiddleware",
+    "apps.core.middleware.DefaultLanguageLocaleMiddleware",  # Uzbek Latin first (D-116)
     "django.middleware.common.CommonMiddleware",
     "django.middleware.csrf.CsrfViewMiddleware",
     "django.contrib.auth.middleware.AuthenticationMiddleware",

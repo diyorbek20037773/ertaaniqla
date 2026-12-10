@@ -14,7 +14,6 @@ from django.db import connection
 from django.http import HttpRequest, HttpResponse, HttpResponseRedirect, JsonResponse
 from django.shortcuts import render
 from django.utils import translation
-from django.utils.translation import get_language_from_request
 from django.views.decorators.cache import never_cache
 from django.views.decorators.http import require_GET
 from wagtail.contrib.sitemaps import Sitemap
@@ -56,33 +55,12 @@ def readyz(request: HttpRequest) -> JsonResponse:
 
 
 def language_redirect(request: HttpRequest) -> HttpResponseRedirect:
-    """`/` → `/uz/` or `/ru/`: cookie first, then Accept-Language, then default."""
-    lang = get_language_from_request(request, check_path=False)
-    supported = {code for code, _ in settings.LANGUAGES}
-    if lang not in supported:
-        lang = settings.LANGUAGE_CODE
-    target = f"/{lang}/"
-    if lang == "uz" and _prefers_uzbek_cyrillic(request):
-        from apps.core.middleware import cyrillic_prefix
+    """`/` → the language picked in the switcher (`lang` cookie), else `/uz/` (D-116)."""
+    from apps.core.middleware import chosen_language
 
-        target = cyrillic_prefix()
-    response = HttpResponseRedirect(target)
-    response["Vary"] = "Accept-Language, Cookie"
+    response = HttpResponseRedirect(f"/{chosen_language(request)}/")
+    response["Vary"] = "Cookie"
     return response
-
-
-def _prefers_uzbek_cyrillic(request: HttpRequest) -> bool:
-    """Accept-Language names uz-Cyrl before any other Uzbek variant (no language cookie set)."""
-    from django.utils.translation.trans_real import parse_accept_lang_header
-
-    if not getattr(settings, "UZ_CYRILLIC_ENABLED", True):
-        return False
-    if request.COOKIES.get(settings.LANGUAGE_COOKIE_NAME):
-        return False
-    for tag, _quality in parse_accept_lang_header(request.headers.get("Accept-Language", "")):
-        if tag.startswith("uz"):
-            return tag == "uz-cyrl"
-    return False
 
 
 @require_GET
