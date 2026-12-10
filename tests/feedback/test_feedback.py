@@ -83,4 +83,5 @@ def test_purge_after_180_days() -> None:
     assert FeedbackSubmission.objects.get().text == "new"
     from apps.feedback.tasks import purge_old_submissions as task
 
-    assert task() == 0
+    with freeze_time("2026-07-15"):  # a frozen "now": "new" must stay younger than 180 days
+        assert task() == 0
