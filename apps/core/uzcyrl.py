@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import json
 import re
+from collections.abc import Callable
 from functools import lru_cache
 from typing import Any
 
@@ -114,8 +115,10 @@ _DIGRAPHS = {
 }
 
 _APOS = "[" + re.escape(APOSTROPHE_VARIANTS) + "]"
-# a word: letters, inner apostrophes (maʼno, oʻrta) and a final oʻ/gʻ modifier (bogʻ)
-WORD_RE = re.compile(r"[A-Za-z](?:[A-Za-z]|" + _APOS + r"(?=[A-Za-z])|(?<=[OoGg])" + _APOS + r")*")
+# a word: letters, inner apostrophes (maʼno, oʻrta) and a final oʻ/gʻ modifier (bogʻ);
+# the 2027 letters ö ğ ş ç count too — an editor may already type them (D-115)
+_L = "A-Za-zÖöĞğŞşÇç"
+WORD_RE = re.compile(rf"[{_L}](?:[{_L}]|" + _APOS + rf"(?=[{_L}])|(?<=[OoGg])" + _APOS + r")*")
 ROMAN_RE = re.compile(r"^(?=[IVXLC])M{0,3}(C[MD]|D?C{0,3})(X[CL]|L?X{0,3})(I[XV]|V?I{0,3})$")
 PROTECTED_RE = re.compile(
     r"\[\[[^\]]*\]\]"  # [[TODO: …]] placeholders
@@ -179,6 +182,9 @@ def _apply_case(original: str, converted: str) -> str:
 def transliterate_word(word: str) -> str:
     if ROMAN_RE.match(word) or word.lower() in KEEP_LATIN:
         return word
+    from apps.core.uzlatin2027 import to_1995
+
+    word = to_1995(word)  # Özbek → Oʻzbek: the rules below are written for the 1995 spelling
     normalised = _normalise(word)
     lower = normalised.lower()
     if lower in EXCEPTIONS:
@@ -199,7 +205,7 @@ def _convert_plain(text: str) -> str:
 
 def transliterate(text: str) -> str:
     """Uzbek Latin plain text → Cyrillic; protected chunks (URLs, placeholders…) untouched."""
-    if not text or not re.search(r"[A-Za-z]", text):
+    if not text or not re.search(rf"[{_L}]", text):
         return text
     text = ESCAPED_APOSTROPHE_RE.sub("'", text)
     parts: list[str] = []
@@ -235,15 +241,18 @@ JSON_SKIP_KEYS = {
 }
 
 
-def transliterate_json_value(value: Any, key: str = "") -> Any:
+def transliterate_json_value(
+    value: Any, key: str = "", convert: Callable[[str], str] | None = None
+) -> Any:
+    convert = convert or transliterate
     if isinstance(value, str):
         if key in JSON_SKIP_KEYS or value.startswith(("/", "http://", "https://")):
             return value
-        return transliterate(value)
+        return convert(value)
     if isinstance(value, list):
-        return [transliterate_json_value(item, key) for item in value]
+        return [transliterate_json_value(item, key, convert) for item in value]
     if isinstance(value, dict):
-        return {k: transliterate_json_value(v, k) for k, v in value.items()}
+        return {k: transliterate_json_value(v, k, convert) for k, v in value.items()}
     return value
 
 
@@ -289,11 +298,11 @@ VOID_TAGS = {
 }
 
 
-def _attr_sub(match: re.Match[str]) -> str:
-    return f"{match.group(1)}{match.group(2)}{transliterate(match.group(3))}{match.group(2)}"
+def _attr_sub(match: re.Match[str], convert: Callable[[str], str] = transliterate) -> str:
+    return f"{match.group(1)}{match.group(2)}{convert(match.group(3))}{match.group(2)}"
 
 
-def _json_script(token: str) -> str:
+def _json_script(token: str, convert: Callable[[str], str] = transliterate) -> str:
     match = JSON_SCRIPT_RE.match(token)
     if not match:
         return token
@@ -301,34 +310,42 @@ def _json_script(token: str) -> str:
         data = json.loads(match.group(2))
     except ValueError:
         return token
-    payload = json.dumps(transliterate_json_value(data), ensure_ascii=False)
+    payload = json.dumps(transliterate_json_value(data, "", convert), ensure_ascii=False)
     # keep the payload safe inside <script>
     payload = payload.replace("<", "\\u003c").replace(">", "\\u003e").replace("&", "\\u0026")
     return f"{match.group(1)}{payload}{match.group(3)}"
 
 
-def transliterate_html(html: str) -> str:
+def transliterate_html(html: str, convert: Callable[[str], str] | None = None) -> str:
     """Transliterate the visible text of an HTML document or fragment.
+
+    `convert` turns one run of plain text; default = Latin → Cyrillic (the 2027 Latin alphabet
+    passes `apps.core.uzlatin2027.convert`, D-115).
 
     Converted: text nodes, alt/title/aria-label/placeholder, description/OpenGraph meta content,
     string values in JSON data islands and JSON-LD. Untouched: markup, URLs, <script>/<style>
     code, comments, <code>/<pre>/<kbd>/<samp>/<textarea>, and every element (with its subtree)
     carrying `translate="no"` or `data-no-translit`.
     """
+    convert = convert or transliterate
+
+    def attr_sub(match: re.Match[str]) -> str:
+        return _attr_sub(match, convert)
+
     out: list[str] = []
     skip: list[str] = []  # open elements whose subtree is skipped (tag names)
     for token in TOKEN_RE.split(html):
         if not token:
             continue
         if token[0] != "<":
-            out.append(token if skip else transliterate(token))
+            out.append(token if skip else convert(token))
             continue
         head = token[:8].lower()
         if head.startswith("<!--") or head.startswith("<style"):
             out.append(token)
             continue
         if head.startswith("<script"):
-            out.append(token if skip else _json_script(token))
+            out.append(token if skip else _json_script(token, convert))
             continue
         name_match = TAG_NAME_RE.match(token)
         name = name_match.group(1).lower() if name_match else ""
@@ -349,8 +366,8 @@ def transliterate_html(html: str) -> str:
                 skip.append(name)
             out.append(token)
             continue
-        token = TEXT_ATTR_RE.sub(_attr_sub, token)
+        token = TEXT_ATTR_RE.sub(attr_sub, token)
         if name == "meta" and META_TEXT_RE.match(token):
-            token = CONTENT_ATTR_RE.sub(_attr_sub, token)
+            token = CONTENT_ATTR_RE.sub(attr_sub, token)
         out.append(token)
     return "".join(out)

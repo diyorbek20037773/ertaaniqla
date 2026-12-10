@@ -186,15 +186,65 @@ class UzCyrillicMiddleware:
         return response
 
     def _convert_html(self, request: HttpRequest, html: str) -> str:
-        import hashlib
+        return _cached_html(request, html, "uzcyrl", cyrillic_html)
 
-        from django.core.cache import cache
 
-        nonce = str(getattr(request, "csp_nonce", "") or "")
-        masked = html.replace(nonce, self.NONCE_MASK) if nonce else html
-        key = "uzcyrl:" + hashlib.sha256(masked.encode()).hexdigest()
-        converted: str | None = cache.get(key)
-        if converted is None:
-            converted = cyrillic_html(masked)
-            cache.set(key, converted, 60 * 60)
-        return converted.replace(self.NONCE_MASK, nonce) if nonce else converted
+NONCE_MASK = "__csp_nonce__"
+
+
+def _cached_html(
+    request: HttpRequest, html: str, namespace: str, convert: Callable[[str], str]
+) -> str:
+    """`convert(html)`, cached by the hash of the input with the per-request CSP nonce masked,
+    so a cached page costs one hash per request."""
+    import hashlib
+
+    from django.core.cache import cache
+
+    nonce = str(getattr(request, "csp_nonce", "") or "")
+    masked = html.replace(nonce, NONCE_MASK) if nonce else html
+    key = f"{namespace}:" + hashlib.sha256(masked.encode()).hexdigest()
+    converted: str | None = cache.get(key)
+    if converted is None:
+        converted = convert(masked)
+        cache.set(key, converted, 60 * 60)
+    return converted.replace(NONCE_MASK, nonce) if nonce else converted
+
+
+# --- Uzbek Latin in the 2027 alphabet (Law OʻRQ-1184, DECISIONS D-115) ---------------------------
+
+
+class UzLatin2027Middleware:
+    """Show `/uz/` pages in the 2027 Latin alphabet (oʻ → ö, gʻ → ğ, sh → ş, ch → ç).
+
+    Content stays stored in the 1995 spelling; the visible text of the HTML response is
+    converted on the way out (`apps.core.uzlatin2027`), cached like the Cyrillic version.
+    Switch: `UZ_LATIN_2027` = on / off / auto (auto = from 22.04.2027, the day the law is in
+    force). `/oz/` (Cyrillic) and `/ru/` are not touched. Place just before UzCyrillicMiddleware.
+    """
+
+    def __init__(self, get_response: Callable[[HttpRequest], HttpResponse]) -> None:
+        self.get_response = get_response
+
+    def __call__(self, request: HttpRequest) -> HttpResponse:
+        from apps.core.uzlatin2027 import is_enabled
+
+        path = request.path_info
+        if not (path == "/uz" or path.startswith("/uz/")) or not is_enabled():
+            return self.get_response(request)
+        response = self.get_response(request)
+        if (
+            is_cyrillic_request(request)
+            or response.streaming
+            or not response.content
+            or not response.get("Content-Type", "").startswith("text/html")
+        ):
+            return response
+        from apps.core.uzlatin2027 import convert_html
+
+        charset = response.charset or "utf-8"
+        html = _cached_html(request, response.content.decode(charset), "uz2027", convert_html)
+        response.content = html.encode(charset)
+        if response.has_header("Content-Length"):
+            response["Content-Length"] = str(len(response.content))
+        return response

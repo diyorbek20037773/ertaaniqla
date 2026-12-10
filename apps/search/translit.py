@@ -94,7 +94,11 @@ _LATIN = re.compile(r"[A-Za-z]")
 
 
 def normalise_apostrophes(text: str) -> str:
-    """Every apostrophe-like character → U+02BB, the form used in content."""
+    """Every apostrophe-like character → U+02BB, the form used in content; letters of the 2027
+    alphabet back to the 1995 spelling the content is stored in (şahar → shahar, D-115)."""
+    from apps.core.uzlatin2027 import to_1995
+
+    text = to_1995(text)
     for ch in APOSTROPHES:
         text = text.replace(ch, MODIFIER)
     return text

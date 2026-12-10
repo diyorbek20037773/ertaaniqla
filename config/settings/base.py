@@ -110,6 +110,7 @@ MIDDLEWARE = [
     "apps.core.middleware.RequestIDMiddleware",
     "django.middleware.security.SecurityMiddleware",
     "whitenoise.middleware.WhiteNoiseMiddleware",
+    "apps.core.middleware.UzLatin2027Middleware",  # /uz/ in the 2027 alphabet (D-115)
     "apps.core.middleware.UzCyrillicMiddleware",  # /oz/ = Uzbek Cyrillic view of /uz/ (D-049)
     "django.contrib.sessions.middleware.SessionMiddleware",
     "django.middleware.locale.LocaleMiddleware",
@@ -296,6 +297,9 @@ WAGTAIL_CONTENT_LANGUAGES = LANGUAGES
 # /oz/ (gov.uz convention) — no third editorial tree (D-049, apps.core.middleware)
 UZ_CYRILLIC_ENABLED = env.bool("UZ_CYRILLIC_ENABLED", default=True)
 UZ_CYRILLIC_PREFIX = "oz"
+# Uzbek Latin in the 2027 alphabet (Law OʻRQ-1184, in force 22.04.2027): "on", "off", or "auto" =
+# from 22.04.2027. Content stays in the 1995 spelling; /uz/ pages are converted on output (D-115)
+UZ_LATIN_2027 = env("UZ_LATIN_2027", default="auto")
 WAGTAIL_I18N_ENABLED = True
 LOCALE_PATHS = [BASE_DIR / "locale"]
 TIME_ZONE = "Asia/Tashkent"

@@ -30,6 +30,9 @@ CELERY_RESULT_BACKEND = "cache+memory://"
 
 EMAIL_BACKEND = "django.core.mail.backends.locmem.EmailBackend"
 
+# Tests read the 1995 spelling; the 2027 alphabet is switched on per test (D-115)
+UZ_LATIN_2027 = "off"
+
 # The CI preview server (Lighthouse / pa11y) sets STATIC_COMPRESSED=1 so collectstatic writes
 # .gz/.br siblings and WhiteNoise serves them — like nginx gzip_static in production. Without
 # it the LCP budget was measured on uncompressed CSS/JS/SVG (≈ 3× the real bytes).
