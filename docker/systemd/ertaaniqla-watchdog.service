@@ -1,0 +1,12 @@
+# Ops watchdog (DECISIONS D-118): checks the site every 5 minutes, repairs what it can and
+# reports through the Telegram bot. Installed by docker/scripts/install_opsbot.sh.
+[Unit]
+Description=Erta aniqla ops watchdog
+After=docker.service network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+WorkingDirectory=/srv/ertaaniqla/prod
+ExecStart=/usr/bin/python3 /srv/ertaaniqla/prod/docker/scripts/opsbot.py watchdog
+TimeoutStartSec=45min

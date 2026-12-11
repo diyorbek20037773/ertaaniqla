@@ -243,6 +243,40 @@ Maintenance page: `make maintenance-on` / `make maintenance-off` (nginx checks t
 
 Logs: JSON on stdout for every container (`dc logs -f --tail 200 web`), request id in `X-Request-Id` (nginx) = `request_id` (Django), `trace_id` = Jaeger trace. nginx access log anonymises the last IPv4 octet. Searchable history (30 days): Grafana → Explore → Loki or the *logs & audit* dashboard (§9.3).
 
+### 4.4 Ops bot: watchdog + daily report (D-118)
+
+`docker/scripts/opsbot.py` runs on the VPS host from systemd timers and writes through
+@ertaaniqla_news_bot. It covers the small server, where Prometheus/Alertmanager are off (D-086);
+the external GitHub probe (`monitor.yml`, `MONITOR_URL`) covers «the whole VPS is down».
+
+| Check (every 5 min) | Automatic fix | Then |
+|---|---|---|
+| a service (web, worker, beat, nginx, db, redis, backup) not running / unhealthy | `docker compose up -d` / `restart` it | re-check; 2 attempts, then hourly reminders |
+| `/healthz/` or `/uz/` not 200 | `nginx -s reload` (stale upstream after a manual restart), then restart `web` | re-check |
+| disk ≥ 85 % | builder cache, dangling images, journal, apt cache (the rollback image stays) | alert if still ≥ 90 % |
+| last backup > 26 h | run `backup.sh` now | re-check |
+| RAM < 150 MB available, TLS < 14 days | — (alert with a hint) | hourly reminders |
+
+Every problem is reported once with the steps taken and the result («Hal bo'ldi» / «Hal
+bo'lmadi» + what to run), and again when it is gone («Tiklandi», with its duration). For 10 min
+after any container was (re)created — a deploy — only the disk is checked. Maintenance:
+`touch /srv/ertaaniqla/prod/.ops-pause` stops the watchdog until the file is removed.
+
+Daily at 09:00 the report counts yesterday's visitors from the nginx access log (anonymised IP
++ user agent; bots, files, CMS and errors excluded): visitors, pages, phone/computer, language,
+sources (in-app Telegram/Instagram browsers count by user agent), top 5 pages, change vs the day
+before. It goes to `OPS_REPORT_CHAT_IDS` and `OPS_ALERT_CHAT_IDS`.
+
+```bash
+# chat ids: each person sends /start to @ertaaniqla_news_bot; it answers their id (also logged:
+dc logs web | grep "telegram: /start"   # needs `manage.py telegram_news setup` once — it adds "message")
+# .env: OPS_ALERT_CHAT_IDS=…  OPS_REPORT_CHAT_IDS=…
+sudo bash docker/scripts/install_opsbot.sh            # install / update the timers
+python3 docker/scripts/opsbot.py test                 # a test message to every chat
+python3 docker/scripts/opsbot.py report 2026-12-10    # a report for a given day
+journalctl -u ertaaniqla-watchdog -n 50               # what the watchdog did
+```
+
 ## 5. Routine operations
 
 | When | What |

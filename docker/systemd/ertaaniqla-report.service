@@ -1,0 +1,12 @@
+# Daily visitor report (DECISIONS D-118): yesterday's visitors from the nginx access log →
+# the Telegram bot. Installed by docker/scripts/install_opsbot.sh.
+[Unit]
+Description=Erta aniqla daily visitor report
+After=docker.service network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+WorkingDirectory=/srv/ertaaniqla/prod
+ExecStart=/usr/bin/python3 /srv/ertaaniqla/prod/docker/scripts/opsbot.py report
+TimeoutStartSec=15min
