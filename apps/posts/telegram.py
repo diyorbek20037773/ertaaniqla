@@ -55,7 +55,9 @@ logger = logging.getLogger("ertaaniqla.telegram")
 
 API_URL = "https://api.telegram.org/bot{token}/{method}"
 FILE_URL = "https://api.telegram.org/file/bot{token}/{path}"
-ALLOWED_UPDATES = ("channel_post", "edited_channel_post")
+# "message": private chats with the bot — /start answers the chat id, which the ops alerts and
+# the daily report need (a bot cannot write first to a user name; D-118)
+ALLOWED_UPDATES = ("channel_post", "edited_channel_post", "message")
 TIMEOUT = 15
 MAX_API_BYTES = 1024 * 1024
 MAX_IMAGE_BYTES = 10 * 1024 * 1024
@@ -835,6 +837,31 @@ def _handle_edit(message: dict[str, Any]) -> None:
         _publish(page)
 
 
+START_REPLY = (
+    "Assalomu alaykum! Bu «Erta aniqla» (ertaaniqla.uz) boti.\n"
+    "Sizning chat ID: {chat_id}\n"
+    "Texnik xabarlar yoki kunlik hisobotni olish uchun shu raqamni sayt dasturchisiga yuboring.\n\n"
+    "Здравствуйте! Это бот портала «Erta aniqla». Ваш chat ID: {chat_id}"
+)
+
+
+def _handle_private(message: dict[str, Any]) -> None:
+    """/start in a private chat: tell the person their chat id (and log it). Anything else in
+    private chats or groups is ignored — the bot is not a chat bot."""
+    chat = message.get("chat") or {}
+    text = str(message.get("text") or "").strip()
+    if chat.get("type") != "private" or not text.startswith(("/start", "/id")):
+        return
+    chat_id = int(chat["id"])
+    logger.info(
+        "telegram: /start from chat %s (@%s)", chat_id, str(chat.get("username") or "-")[:64]
+    )
+    try:
+        api("sendMessage", chat_id=chat_id, text=START_REPLY.format(chat_id=chat_id))
+    except TelegramError as error:
+        logger.warning("telegram: /start reply to %s failed: %s", chat_id, error)
+
+
 def handle_update(update: dict[str, Any]) -> None:
     """One webhook update. Messages of other chats and other update kinds are ignored."""
     for kind in ALLOWED_UPDATES:
@@ -842,6 +869,9 @@ def handle_update(update: dict[str, Any]) -> None:
         if isinstance(message, dict):
             break
     else:
+        return
+    if kind == "message":
+        _handle_private(message)
         return
     if not is_our_channel(message.get("chat") or {}) or "message_id" not in message:
         return

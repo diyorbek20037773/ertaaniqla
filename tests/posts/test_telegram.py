@@ -478,7 +478,7 @@ def test_setup_command_registers_the_webhook(bot: Any, monkeypatch: pytest.Monke
     assert "https://ertaaniqla.uz/telegram/webhook/" in out.getvalue()
     method, params = calls[-1]
     assert method == "setWebhook" and params["secret_token"] == telegram.webhook_secret()
-    assert params["allowed_updates"] == ["channel_post", "edited_channel_post"]
+    assert params["allowed_updates"] == ["channel_post", "edited_channel_post", "message"]
     assert calls[1] == ("getChat", {"chat_id": "@erta_aniqla"})
     call_command("telegram_news", "status", stdout=out)
     assert "pending_update_count: 0" in out.getvalue()
@@ -518,3 +518,28 @@ def test_a_repost_of_the_same_words_is_not_published_twice(
     video = {"file_id": "v", "duration": 5}
     _send(client, {"update_id": 3, "channel_post": _post(92, text, video=video)})
     assert TelegramPost.objects.get(message_id=92).page_id != first.page_id
+
+
+# --- private chats: /start answers the chat id (D-118) -------------------------------------------
+def test_start_in_a_private_chat_answers_the_chat_id(
+    bot: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    sent: list[dict[str, Any]] = []
+    monkeypatch.setattr(telegram, "api", lambda method, **params: sent.append(params))
+    private = {"id": 4242, "type": "private", "username": "someone"}
+    telegram.handle_update({"update_id": 1, "message": {"chat": private, "text": "/start"}})
+    assert sent and sent[0]["chat_id"] == 4242 and "4242" in sent[0]["text"]
+    # other private text, groups and channels that are not ours: no answer
+    telegram.handle_update({"update_id": 2, "message": {"chat": private, "text": "salom"}})
+    group = {"id": -100, "type": "group"}
+    telegram.handle_update({"update_id": 3, "message": {"chat": group, "text": "/start"}})
+    assert len(sent) == 1
+
+
+def test_start_reply_failure_is_only_logged(bot: Any, monkeypatch: pytest.MonkeyPatch) -> None:
+    def fail(method: str, **params: Any) -> Any:
+        raise telegram.TelegramError("sendMessage: Forbidden")
+
+    monkeypatch.setattr(telegram, "api", fail)
+    private = {"id": 7, "type": "private"}
+    telegram.handle_update({"update_id": 1, "message": {"chat": private, "text": "/start"}})
