@@ -30,7 +30,7 @@ def line(path: str, ua: str = PHONE, remote: str = "1.2.3.0", **extra: Any) -> s
         "time": "2026-12-10T10:00:00+00:00",
         "remote": remote,
         "host": "ertaaniqla.uz",
-        "request": f"GET {path} HTTP/2.0",
+        "request": f"{extra.pop('method', 'GET')} {path} HTTP/2.0",
         "status": 200,
         "referer": "",
         "ua": ua,
@@ -39,37 +39,57 @@ def line(path: str, ua: str = PHONE, remote: str = "1.2.3.0", **extra: Any) -> s
     return json.dumps(entry)
 
 
-def test_report_counts_people_not_bots_or_files() -> None:
+def signal(page: str, ua: str = PHONE, remote: str = "1.2.3.0", **extra: Any) -> str:
+    """The visit signal static/src/visit.js sends from a page a browser shows."""
+    return line(f"/v/?p={page}", ua=ua, remote=remote, status=204, method="POST", **extra)
+
+
+def test_report_counts_people_whose_browser_showed_the_page() -> None:
     lines = [
         line("/uz/", referer="https://t.me/erta_aniqla"),
+        signal("/uz/"),
         line("/uz/ayollar/", referer="https://ertaaniqla.uz/uz/"),  # same visitor, 2nd page
+        signal("/uz/ayollar/"),
         line("/ru/", ua=PC, remote="5.6.7.0", referer="https://www.google.com/"),
+        signal("/ru/", ua=PC, remote="5.6.7.0"),
         line("/oz/savol-javob/?q=x", ua=TG_APP, remote="9.9.9.0"),  # in-app: no referer
-        line("/uz/", ua=PC, remote="5.6.7.0", status=304),  # revalidated page still counts
-        line("/static/css/main.css"),  # a file
-        line("/uz/favicon.ico"),
-        line("/cms/login/"),
-        line("/uz/", ua="Mozilla/5.0 (compatible; Googlebot/2.1)"),
-        line("/uz/", ua="TelegramBot (like TwitterBot)"),
-        line("/uz/", ua="curl/8.5"),
-        line("/uz/", status=404),
-        line("/", status=302),
-        line("/uz/", host="evil.example"),
+        signal("/oz/savol-javob/", ua=TG_APP, remote="9.9.9.0"),
+        # a bot with a browser's user agent: downloads pages, never sends the signal
+        line("/uz/", ua=PC, remote="66.66.66.0"),
+        line("/ru/", ua=PC, remote="66.66.67.0"),
+        # signals that do not count
+        signal("/uz/", ua="Mozilla/5.0 (compatible; Googlebot/2.1)"),
+        signal("/uz/", ua="curl/8.5"),
+        signal("/cms/pages/"),  # not a site page
+        signal("/uz/", host="evil.example"),
+        line("/v/?p=/uz/", status=429),
         "not json",
         'nginx | {"broken": ',
     ]
     stats = opsbot.analyse(lines, HOSTS)
     assert stats.visitors == 3
-    assert stats.pageviews == 5
+    assert stats.pageviews == 4
     assert stats.mobile == 2
-    assert stats.languages == {"uz": 3, "ru": 1, "oz": 1}
+    assert stats.languages == {"uz": 2, "ru": 1, "oz": 1}
     assert stats.sources == {"Telegram": 2, "Google": 1}
-    assert stats.pages["/uz/"] == 2 and stats.pages["/oz/savol-javob/"] == 1
+    assert stats.pages["/uz/"] == 1 and stats.pages["/oz/savol-javob/"] == 1
+
+
+def test_page_downloads_are_only_a_source_hint() -> None:
+    assert opsbot.page_view(json.loads(line("/uz/")), HOSTS) == (f"1.2.3.0|{PHONE}", "/uz/")
+    for path in ("/static/css/main.css", "/uz/favicon.ico", "/cms/login/", "/"):
+        assert opsbot.page_view(json.loads(line(path)), HOSTS) is None
+    assert opsbot.page_view(json.loads(line("/uz/", status=404)), HOSTS) is None
 
 
 def test_report_text() -> None:
     stats = opsbot.analyse(
-        [line("/uz/", referer="https://t.me/x"), line("/ru/", ua=PC, remote="2.2.2.0")], HOSTS
+        [
+            line("/uz/", referer="https://t.me/x"),
+            signal("/uz/"),
+            signal("/ru/", ua=PC, remote="2.2.2.0"),
+        ],
+        HOSTS,
     )
     before = opsbot.Stats(visitors=1)
     text = opsbot.format_report(dt.date(2026, 12, 10), stats, before, lambda p: f"T{p}")

@@ -496,23 +496,48 @@ class Stats:
     pages: Counter[str] = field(default_factory=Counter)
 
 
+def _person(entry: dict[str, object], hosts: set[str]) -> str | None:
+    """The visitor key (anonymised IP + user agent) of a browser request to our host, else None."""
+    ua = str(entry.get("ua", ""))
+    if str(entry.get("host", "")).lower() not in hosts or "Mozilla/" not in ua or BOT_RE.search(ua):
+        return None
+    return f"{entry.get('remote', '')}|{ua}"
+
+
 def page_view(entry: dict[str, object], hosts: set[str]) -> tuple[str, str] | None:
-    """(visitor key, path) when the log line is a person opening a page, else None."""
+    """(visitor key, path) when the log line is a browser downloading a page, else None. Bots
+    with a browser's user agent pass this too — only `beacon` proves a person saw the page."""
     method, _, rest = str(entry.get("request", "")).partition(" ")
     path = urllib.parse.unquote(rest.rsplit(" ", 1)[0].split("?", 1)[0])
-    ua = str(entry.get("ua", ""))
+    person = _person(entry, hosts)
     if (
-        method != "GET"
+        person is None
+        or method != "GET"
         or entry.get("status") not in (200, 304)
-        or str(entry.get("host", "")).lower() not in hosts
         or not PAGE_RE.match(path)
         or path.startswith(SKIP_PREFIXES)
         or ASSET_RE.search(path)
-        or "Mozilla/" not in ua
-        or BOT_RE.search(ua)
     ):
         return None
-    return f"{entry.get('remote', '')}|{ua}", path
+    return person, path
+
+
+def beacon(entry: dict[str, object], hosts: set[str]) -> tuple[str, str] | None:
+    """(visitor key, page path) for the visit signal of static/src/visit.js: sent by the page's
+    JavaScript, so a person's browser really showed that page (D-118)."""
+    method, _, rest = str(entry.get("request", "")).partition(" ")
+    target, _, query = rest.rsplit(" ", 1)[0].partition("?")
+    page = urllib.parse.parse_qs(query).get("p", [""])[0]
+    person = _person(entry, hosts)
+    if (
+        person is None
+        or target != "/v/"
+        or method not in ("GET", "POST")
+        or entry.get("status") not in (200, 204)
+        or not PAGE_RE.match(page)
+    ):
+        return None
+    return person, page
 
 
 def source_of(referer: str, ua: str, hosts: set[str]) -> str:
@@ -529,8 +554,11 @@ def source_of(referer: str, ua: str, hosts: set[str]) -> str:
 
 
 def analyse(lines: Iterable[str], hosts: set[str]) -> Stats:
+    """People = visitors whose browser sent the visit signal; where they came from = the referer
+    of the first page they downloaded (the signal's own referer is our page)."""
     stats = Stats()
     seen: set[str] = set()
+    came_from: dict[str, str] = {}
     for line in lines:
         start = line.find("{")
         if start < 0:
@@ -542,18 +570,22 @@ def analyse(lines: Iterable[str], hosts: set[str]) -> Stats:
         if not isinstance(entry, dict):
             continue
         view = page_view(entry, hosts)
-        if not view:
+        if view:
+            came_from.setdefault(view[0], str(entry.get("referer", "")))
             continue
-        visitor, path = view
+        signal = beacon(entry, hosts)
+        if not signal:
+            continue
+        visitor, path = signal
         stats.pageviews += 1
         stats.pages[path if path.endswith("/") else path + "/"] += 1
         stats.languages[path[1:3]] += 1
-        if visitor not in seen:  # the first page of a visitor tells where they came from
+        if visitor not in seen:
             seen.add(visitor)
             stats.visitors += 1
-            ua = str(entry.get("ua", ""))
-            stats.sources[source_of(str(entry.get("referer", "")), ua, hosts)] += 1
-            if MOBILE_RE.search(visitor):
+            ua = visitor.split("|", 1)[1]
+            stats.sources[source_of(came_from.get(visitor, ""), ua, hosts)] += 1
+            if MOBILE_RE.search(ua):
                 stats.mobile += 1
     return stats
 
@@ -571,7 +603,7 @@ def page_title(site: str, path: str) -> str:
         return path
     match = re.search(r"<title>(.*?)</title>", body, re.S)
     title = html.unescape(match.group(1)).strip() if match else ""
-    return re.split(r"\s+[—|–-]\s+Erta aniqla", title)[0].strip() or path
+    return re.split(r"\s+[—|–-]\s+(?:Erta aniqla|Эрта аниқла)", title)[0].strip() or path
 
 
 def format_report(
@@ -599,7 +631,7 @@ def format_report(
         lines += ["", "🔝 <b>Eng ko'p o'qilgan sahifalar:</b>"]
         for number, (path, n) in enumerate(stats.pages.most_common(5), 1):
             lines.append(f"{number}. {esc(title(path))} — {n}")
-    lines += ["", "ℹ️ Server loglari asosida, botlarsiz; taxminiy hisob."]
+    lines += ["", "ℹ️ Sahifani brauzerda haqiqatan ochganlar sanaladi (botlarsiz); taxminiy hisob."]
     return "\n".join(lines)
 
 

@@ -204,3 +204,10 @@ def test_password_reset_needs_a_real_mail_backend() -> None:
         else:
             os.environ["EMAIL_URL"] = old
         importlib.reload(base)
+
+
+def test_visit_signal_answers_204_without_a_redirect(client: Client) -> None:
+    """static/src/visit.js (D-118); in production nginx answers it before Django."""
+    assert client.post("/v/?p=/uz/").status_code == 204
+    assert client.get("/v/?p=/uz/").status_code == 204
+    assert client.put("/v/").status_code == 405

@@ -27,6 +27,8 @@ from apps.posts import views as posts_views
 
 urlpatterns = [
     path("healthz/", core_views.healthz, name="healthz"),
+    # visit signal (D-118); nginx answers it in production, this covers dev and tests
+    path("v/", core_views.visit, name="visit"),
     path("readyz/", core_views.readyz, name="readyz"),
     path("robots.txt", core_views.robots_txt, name="robots_txt"),
     # lazy: ManifestStaticFilesStorage cannot resolve hashes at import time (before collectstatic)

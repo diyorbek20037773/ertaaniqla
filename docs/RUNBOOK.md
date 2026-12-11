@@ -262,10 +262,14 @@ bo'lmadi» + what to run), and again when it is gone («Tiklandi», with its dur
 after any container was (re)created — a deploy — only the disk is checked. Maintenance:
 `touch /srv/ertaaniqla/prod/.ops-pause` stops the watchdog until the file is removed.
 
-Daily at 09:00 the report counts yesterday's visitors from the nginx access log (anonymised IP
-+ user agent; bots, files, CMS and errors excluded): visitors, pages, phone/computer, language,
-sources (in-app Telegram/Instagram browsers count by user agent), top 5 pages, change vs the day
-before. It goes to `OPS_REPORT_CHAT_IDS` and `OPS_ALERT_CHAT_IDS`.
+Daily at 09:00 the report counts yesterday's visitors from the nginx access log. A person =
+anonymised IP + user agent whose browser sent the **visit signal** (`static/src/visit.js` →
+`/v/?p=<path>`, answered 204 by nginx, no cookie): bots that only download HTML — most of the
+raw traffic, many with a browser's user agent — never send it. Where people came from = the
+referer of their first page download (in-app Telegram/Instagram browsers by user agent).
+Visitors, pages, phone/computer, language, sources, top 5 pages, change vs the day before →
+`OPS_REPORT_CHAT_IDS` and `OPS_ALERT_CHAT_IDS`. The nginx location is in the template: after
+changing it run `dc restart nginx` (deploy only reloads, it does not re-render templates).
 
 ```bash
 # chat ids: each person sends /start to @ertaaniqla_news_bot; it answers their id (also logged:

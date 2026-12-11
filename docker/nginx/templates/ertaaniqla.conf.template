@@ -69,6 +69,14 @@ server {
 
     include /etc/nginx/snippets/cache.conf;
 
+    # --- visit signal of static/src/visit.js (D-118): logged, answered here, never reaches Django
+    location = /v/ {
+        limit_req zone=general burst=30 nodelay;
+        add_header Cache-Control "no-store" always;
+        include /etc/nginx/snippets/security.conf;
+        return 204;
+    }
+
     # --- health (no cache, no rate limit) — nginx uses /healthz/, deploy uses /readyz/ -------
     location = /healthz/ {
         limit_req zone=general burst=200 nodelay;

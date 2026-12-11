@@ -15,7 +15,8 @@ from django.http import HttpRequest, HttpResponse, HttpResponseRedirect, JsonRes
 from django.shortcuts import render
 from django.utils import translation
 from django.views.decorators.cache import never_cache
-from django.views.decorators.http import require_GET
+from django.views.decorators.csrf import csrf_exempt
+from django.views.decorators.http import require_GET, require_http_methods
 from wagtail.contrib.sitemaps import Sitemap
 
 from apps.core.sitemaps import LocaleSitemap
@@ -52,6 +53,15 @@ def readyz(request: HttpRequest) -> JsonResponse:
         ok = False
     status = 200 if ok else 503
     return JsonResponse({"status": "ok" if ok else "degraded", "checks": checks}, status=status)
+
+
+@csrf_exempt
+@never_cache
+@require_http_methods(["GET", "POST"])
+def visit(request: HttpRequest) -> HttpResponse:
+    """The cookieless visit signal of static/src/visit.js (D-118): nothing is stored here — in
+    production nginx answers it and its access log is what the daily report counts."""
+    return HttpResponse(status=204)
 
 
 def language_redirect(request: HttpRequest) -> HttpResponseRedirect:
