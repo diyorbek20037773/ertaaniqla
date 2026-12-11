@@ -190,6 +190,7 @@ The UI design is made by a separate designer and arrives later (Figma). Until th
   - [x] Directory filter: region → section → type (options follow the first two); footer: vertical agency logo + Ministry of Health, one smaller height (D-114, 2026-11-17)
   - [x] 2027 Uzbek Latin alphabet (D-115, 2026-12-10; Law OʻRQ-1184, in force 22.04.2027): /uz/ pages converted on output (oʻ→ö gʻ→ğ sh→ş ch→ç), content stays in the 1995 spelling, search accepts both; switch `UZ_LATIN_2027` = auto (on from 22.04.2027) | on | off; prod set to `on` 2026-12-10
   - [x] Site opens in Uzbek Latin whatever the browser's language (D-116, 2026-12-10): `/` and unprefixed URLs → `lang` cookie or `/uz/`
+  - [x] CMS QA (D-117, 2026-12-11): «Forgotten password?» hidden while prod has no SMTP. Open: editor accounts, Yandex.Metrika id, MONITOR_URL + Telegram alert secrets
   - [ ] Launch leftovers: real Turnstile keys (Cloudflare account — client), SMTP (mailbox — client), off-server backup closed by the client 2026-10-30 (no second server; nightly local dumps stay on the VPS; a provider snapshot can be added if the tariff has one)
   - [ ] Waiting for the gynaecologic oncologist (D-106): the result-by-result routing table (NILM, ASC-US … CIN, AIS), a source for the international breast recommendations, phones/verification of the registry
   - [x] Continuous deployment (D-100, 2026-10-20): green CI on master → prod VPS (smoke test + automatic rollback); GitHub environments, protected `stage`, prod vars and CI deploy key set; deploy.sh fixed (stdin, image check, rollback target)

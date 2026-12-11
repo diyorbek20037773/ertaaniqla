@@ -377,7 +377,6 @@ WAGTAILDOCS_EXTENSIONS = ["pdf", "docx", "xlsx", "pptx", "odt", "txt", "csv", "v
 WAGTAILDOCS_SERVE_METHOD = "serve_view"  # private consent documents need a permission check
 WAGTAILEMBEDS_RESPONSIVE_HTML = True
 WAGTAIL_ALLOW_UNICODE_SLUGS = False
-WAGTAIL_PASSWORD_RESET_ENABLED = True
 WAGTAIL_MODERATION_ENABLED = False  # legacy moderation off; workflows are used instead
 WAGTAIL_WORKFLOW_ENABLED = True
 # publish + stamp "verified by a doctor" when the medical review task approved (apps.users.roles)
@@ -458,6 +457,12 @@ EMAIL_PORT = _email.get("EMAIL_PORT", 1025)
 EMAIL_HOST_USER = _email.get("EMAIL_HOST_USER", "")
 EMAIL_HOST_PASSWORD = _email.get("EMAIL_HOST_PASSWORD", "")
 EMAIL_USE_TLS = _email.get("EMAIL_USE_TLS", False)
+# «Forgotten password?» only when mail can really leave the server: with the console backend
+# (prod until the client's mailbox exists) the form would promise an e-mail that never comes
+WAGTAIL_PASSWORD_RESET_ENABLED = env.bool(
+    "CMS_PASSWORD_RESET_ENABLED",
+    default=not EMAIL_BACKEND.endswith(("console.EmailBackend", "dummy.EmailBackend")),
+)
 EMAIL_USE_SSL = _email.get("EMAIL_USE_SSL", False)
 DEFAULT_FROM_EMAIL = env("DEFAULT_FROM_EMAIL", default="noreply@ertaaniqla.uz")
 SERVER_EMAIL = DEFAULT_FROM_EMAIL

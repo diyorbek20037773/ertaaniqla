@@ -183,3 +183,24 @@ def test_django_admin_can_be_switched_off(client: Client) -> None:
     finally:
         importlib.reload(config.urls)
         clear_url_caches()
+
+
+def test_password_reset_needs_a_real_mail_backend() -> None:
+    """No «Forgotten password?» while mail only goes to the console (prod without SMTP)."""
+    import importlib
+    import os
+
+    from config.settings import base
+
+    old = os.environ.get("EMAIL_URL")
+    try:
+        os.environ["EMAIL_URL"] = "consolemail://"
+        assert importlib.reload(base).WAGTAIL_PASSWORD_RESET_ENABLED is False
+        os.environ["EMAIL_URL"] = "smtp://mail.example.uz:587"
+        assert importlib.reload(base).WAGTAIL_PASSWORD_RESET_ENABLED is True
+    finally:
+        if old is None:
+            os.environ.pop("EMAIL_URL", None)
+        else:
+            os.environ["EMAIL_URL"] = old
+        importlib.reload(base)
