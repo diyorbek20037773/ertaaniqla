@@ -1,0 +1,12 @@
+# Off-site backup (DECISIONS D-120): the newest database dump, AES-256 encrypted with
+# OPS_BACKUP_PASSPHRASE, sent to OPS_BACKUP_CHAT_IDS through the bot.
+[Unit]
+Description=Erta aniqla off-site backup (database)
+After=docker.service network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+WorkingDirectory=/srv/ertaaniqla/prod
+ExecStart=/usr/bin/python3 /srv/ertaaniqla/prod/docker/scripts/opsbot.py offsite
+TimeoutStartSec=30min

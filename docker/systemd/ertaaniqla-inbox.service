@@ -1,0 +1,11 @@
+# Answers the bot commands queued in /var/lib/ertaaniqla-ops/inbox (DECISIONS D-120).
+[Unit]
+Description=Erta aniqla bot commands
+After=docker.service network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+WorkingDirectory=/srv/ertaaniqla/prod
+ExecStart=/usr/bin/python3 /srv/ertaaniqla/prod/docker/scripts/opsbot.py inbox
+TimeoutStartSec=20min

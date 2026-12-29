@@ -33,6 +33,7 @@ import http.client
 import json
 import logging
 import re
+import time
 import unicodedata
 import urllib.error
 import urllib.parse
@@ -40,6 +41,7 @@ import urllib.request
 from dataclasses import dataclass
 from html import escape
 from io import BytesIO
+from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from django.conf import settings
@@ -845,12 +847,49 @@ START_REPLY = (
 )
 
 
+OPS_COMMAND_RE = re.compile(r"^/([a-z_]{2,20})(?:@\w+)?((?:\s+[\w.:-]{1,20}){0,3})\s*$", re.I)
+OPS_UNAVAILABLE = "⚠️ Server buyruqlari hozircha ulanmagan. Dasturchiga xabar bering."
+
+
+def ops_chat_ids() -> set[int]:
+    raw = f"{settings.OPS_ALERT_CHAT_IDS},{settings.OPS_REPORT_CHAT_IDS}"
+    return {int(part) for part in raw.split(",") if re.fullmatch(r"\s*-?\d+\s*", part)}
+
+
+def _queue_ops_command(chat_id: int, text: str) -> bool:
+    """A command from a team member (D-120): queued as a file for the host's ops bot, which checks
+    the chat id again and answers. Returns False when it is not an ops command of theirs."""
+    match = OPS_COMMAND_RE.match(text)
+    if not match or chat_id not in ops_chat_ids():
+        return False
+    item = {
+        "chat_id": chat_id,
+        "command": match.group(1).lower(),
+        "args": match.group(2).split(),
+        "at": time.time(),
+    }
+    inbox = Path(settings.OPS_INBOX_DIR)
+    target = inbox / f"{time.time_ns()}-{chat_id}.json"
+    try:
+        temporary = inbox / f".{target.name}.tmp"  # the path unit only reacts to *.json
+        temporary.write_text(json.dumps(item), encoding="utf-8")
+        temporary.replace(target)
+    except OSError as error:
+        logger.warning("telegram: ops command not queued (%s): %s", inbox, error)
+        with contextlib.suppress(TelegramError):
+            api("sendMessage", chat_id=chat_id, text=OPS_UNAVAILABLE)
+    return True
+
+
 def _handle_private(message: dict[str, Any]) -> None:
-    """/start in a private chat: tell the person their chat id (and log it). Anything else in
-    private chats or groups is ignored — the bot is not a chat bot."""
+    """/start in a private chat: tell the person their chat id (and log it); a team member's
+    command goes to the ops bot (D-120). Anything else is ignored — the bot is not a chat bot."""
     chat = message.get("chat") or {}
     text = str(message.get("text") or "").strip()
-    if chat.get("type") != "private" or not text.startswith(("/start", "/id")):
+    if chat.get("type") != "private":
+        return
+    if not text.startswith(("/start", "/id")):
+        _queue_ops_command(int(chat.get("id") or 0), text)
         return
     chat_id = int(chat["id"])
     logger.info(

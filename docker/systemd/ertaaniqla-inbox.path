@@ -1,0 +1,11 @@
+# Bot commands (DECISIONS D-120): the web app drops a command file into the inbox, this unit
+# starts the ops bot at once to answer it. Installed by docker/scripts/install_opsbot.sh.
+[Unit]
+Description=Erta aniqla bot commands inbox
+
+[Path]
+PathExistsGlob=/var/lib/ertaaniqla-ops/inbox/*.json
+Unit=ertaaniqla-inbox.service
+
+[Install]
+WantedBy=multi-user.target

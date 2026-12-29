@@ -489,6 +489,11 @@ GOOGLE_SITE_VERIFICATION = env("GOOGLE_SITE_VERIFICATION", default="")
 # alerts bot (TELEGRAM_BOT_TOKEN); the channel as @name, name or https://t.me/name.
 TELEGRAM_NEWS_BOT_TOKEN = env("TELEGRAM_NEWS_BOT_TOKEN", default="")
 TELEGRAM_NEWS_CHANNEL = env("TELEGRAM_NEWS_CHANNEL", default="")
+# Ops commands to the same bot (D-120): only these chats may send them; the web app only queues
+# them in OPS_INBOX_DIR (a host directory mounted on the small server), the host's ops bot answers
+OPS_ALERT_CHAT_IDS = env("OPS_ALERT_CHAT_IDS", default="")
+OPS_REPORT_CHAT_IDS = env("OPS_REPORT_CHAT_IDS", default="")
+OPS_INBOX_DIR = env("OPS_INBOX_DIR", default="/ops-inbox")
 
 # Anonymous page cache (spec §4.5); 0 disables (dev/test), prod sets 300
 PAGE_CACHE_SECONDS = env.int("PAGE_CACHE_SECONDS", default=0)

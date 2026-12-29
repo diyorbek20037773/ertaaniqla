@@ -45,6 +45,9 @@ services:
   web:
     environment:
       GUNICORN_WORKERS: "2"  # fixed: .env may say 5 for the big server
+    volumes:
+      # bot commands for the host's ops bot (D-120; created by docker/scripts/install_opsbot.sh)
+      - /var/lib/ertaaniqla-ops/inbox:/ops-inbox
     deploy:
       resources:
         limits:

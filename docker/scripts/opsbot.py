@@ -455,6 +455,21 @@ def backup_problem() -> Problem | None:
     )
 
 
+def shield_problems() -> list[Problem]:
+    """The cyber shield's checks (opsshield.py, D-120): firewall, exposed ports, SSH, fail2ban."""
+    import opsshield
+
+    return opsshield.shield_problems()
+
+
+def read_open_problems(state_file: Path) -> list[str]:
+    try:
+        state = json.loads(state_file.read_text())
+    except (OSError, ValueError):
+        return []
+    return [str(entry.get("title", key)) for key, entry in state.items() if isinstance(entry, dict)]
+
+
 def find_problems(config: Config) -> list[Problem]:
     problems: list[Problem] = []
     disk = disk_problem()
@@ -463,6 +478,7 @@ def find_problems(config: Config) -> list[Problem]:
     dns = dns_problem(config.site)  # outside this server: no deploy grace, no repair
     if dns:
         problems.append(dns)
+    problems += shield_problems()  # the host's doors do not depend on a deploy either
     containers = Containers.read()
     if containers.youngest_age(now()) < DEPLOY_GRACE:
         return problems  # a deploy (or a fix) is running: give the containers time
@@ -684,32 +700,62 @@ def page_title(site: str, path: str) -> str:
     return re.split(r"\s+[—|–-]\s+(?:Erta aniqla|Эрта аниқла)", title)[0].strip() or path
 
 
+def pre_table(rows: list[tuple[str, str]]) -> str:
+    """Aligned figures in a Telegram <pre> block."""
+    width = max((len(label) for label, _ in rows), default=0)
+    return (
+        "<pre>"
+        + esc("\n".join(f"{label.ljust(width)}  {value}" for label, value in rows))
+        + "</pre>"
+    )
+
+
 def format_report(
-    day: dt.date, stats: Stats, before: Stats | None, title: Callable[[str], str]
+    day: dt.date,
+    stats: Stats,
+    before: Stats | None,
+    title: Callable[[str], str],
+    health: str = "",
 ) -> str:
-    when = f"{day.day}-{MONTHS[day.month - 1]} {day.year} ({WEEKDAYS[day.weekday()]})"
-    lines = ["📊 <b>«Erta aniqla» — kunlik hisobot</b>", f"📅 {when}", ""]
+    when = f"{day.day}-{MONTHS[day.month - 1]} {day.year}, {WEEKDAYS[day.weekday()]}"
+    lines = ["<b>ERTA ANIQLA · Kunlik hisobot</b>", f"<i>{when}</i>", ""]
     trend = ""
     if before and before.visitors:
         change = round((stats.visitors - before.visitors) * 100 / before.visitors)
-        trend = f" ({'+' if change >= 0 else ''}{change}% oldingi kunga nisbatan)"
-    lines.append(f"👥 Tashrif buyuruvchilar: <b>{stats.visitors}</b>{trend}")
-    lines.append(f"📄 Ko'rilgan sahifalar: <b>{stats.pageviews}</b>")
+        trend = f"  ({'+' if change >= 0 else ''}{change}% kechagiga nisbatan)"
+    rows = [
+        ("Tashrif buyuruvchilar", f"{stats.visitors}{trend}"),
+        ("Ko'rilgan sahifalar", str(stats.pageviews)),
+    ]
     if stats.visitors:
         mobile = percent(stats.mobile, stats.visitors)
-        lines.append(f"📱 Telefondan: {mobile}% · 💻 Kompyuterdan: {100 - mobile}%")
+        rows.append(("Telefon / kompyuter", f"{mobile}% / {100 - mobile}%"))
         names = {"uz": "o'zbekcha", "ru": "ruscha", "oz": "kirill"}
-        langs = " · ".join(
-            f"{names[code]} {percent(n, stats.pageviews)}%"
+        rows += [
+            (f"Til: {names[code]}", f"{percent(n, stats.pageviews)}%")
             for code, n in stats.languages.most_common()
             if code in names
+        ]
+    lines += ["<b>Asosiy ko'rsatkichlar</b>", pre_table(rows)]
+    if stats.visitors:
+        lines += ["<b>Qayerdan kelishdi</b>"]
+        lines.append(
+            pre_table(
+                [
+                    (name, f"{n}  ({percent(n, stats.visitors)}%)")
+                    for name, n in stats.sources.most_common(6)
+                ]
+            )
         )
-        lines += [f"🌐 Til: {langs}", "", "🔗 <b>Qayerdan kelishdi:</b>"]
-        lines += [f"• {esc(name)} — {n}" for name, n in stats.sources.most_common(6)]
-        lines += ["", "🔝 <b>Eng ko'p o'qilgan sahifalar:</b>"]
+        lines += ["<b>Eng ko'p o'qilgan sahifalar</b>"]
         for number, (path, n) in enumerate(stats.pages.most_common(5), 1):
-            lines.append(f"{number}. {esc(title(path))} — {n}")
-    lines += ["", "ℹ️ Sahifani brauzerda haqiqatan ochganlar sanaladi (botlarsiz); taxminiy hisob."]
+            lines.append(f"{number}. {esc(title(path))} — <b>{n}</b>")
+    if health:
+        lines += ["", f"<b>Sayt holati:</b> {esc(health)}"]
+    lines += [
+        "",
+        "<i>Sahifani brauzerda haqiqatan ochgan odamlar sanaladi, botlar hisobga olinmaydi.</i>",
+    ]
     return "\n".join(lines)
 
 
@@ -730,23 +776,68 @@ def day_lines(day: dt.date) -> list[str]:
 
 
 def report(config: Config, day: dt.date) -> str:
+    import opsshield
+
     host = urllib.parse.urlsplit(config.site).hostname or "ertaaniqla.uz"
     hosts = {host, f"www.{host}"}
     stats = analyse(day_lines(day), hosts)
     before = analyse(day_lines(day - dt.timedelta(days=1)), hosts)
-    return format_report(day, stats, before, lambda path: page_title(config.site, path))
+    start = dt.datetime.combine(day, dt.time(), TZ).timestamp()
+    samples = opsshield.load_samples(config.state_dir / "metrics.jsonl", start - 3600)
+    up = opsshield.availability(samples, start, start + 86400)
+    health = ""
+    if up is not None:
+        health = f"kun davomida {up.percent:.2f}% ishladi"
+        health += (
+            f" (uzilish {opsshield.fmt_duration(up.down_seconds)})"
+            if up.down_seconds
+            else ", uzilishsiz"
+        )
+    return format_report(day, stats, before, lambda path: page_title(config.site, path), health)
 
 
 # --- entry point --------------------------------------------------------------------------------
+def extra_command(config: Config, command: str, args: list[str]) -> int:
+    """Commands of opsshield.py (D-120)."""
+    import opsshield
+
+    at = now()
+    if command == "inbox":
+        opsshield.process_inbox(config)
+    elif command == "offsite":
+        text = opsshield.offsite(config, media="--media" in args)
+        print(text)
+        if "Yuborilmadi" in text or "muvaffaqiyatsiz" in text or "--media" in args:
+            telegram_send(config.token, config.alert_chats, text)
+    elif command == "restore-test":
+        text = opsshield.format_restore(opsshield.restore_test(config), now())
+        print(text)
+        telegram_send(config.token, config.alert_chats, text)
+    elif command == "setup":
+        print("\n".join(opsshield.setup_commands(config)))
+    elif command == "security":
+        print(opsshield.format_security(opsshield.security_facts(config), at))
+    elif command == "sla":
+        print(opsshield.format_sla(config, at))
+    elif command == "status":
+        print(opsshield.format_status(config, at))
+    return 0
+
+
 def main(argv: list[str]) -> int:
     config = Config.load()
     command = argv[1] if len(argv) > 1 else ""
     if not config.token:
         print("opsbot: TELEGRAM_NEWS_BOT_TOKEN is not set", file=sys.stderr)
         return 2
+    if command in ("inbox", "offsite", "restore-test", "setup", "security", "sla", "status"):
+        return extra_command(config, command, argv[2:])
     if command == "watchdog":
         if (ROOT / ".ops-pause").exists():  # maintenance: `touch .ops-pause`, remove after
             return 0
+        import opsshield
+
+        opsshield.record_sample(config.state_dir / "metrics.jsonl", opsshield.take_sample(config))
         problems = find_problems(config)
         watchdog(
             problems,
@@ -760,6 +851,10 @@ def main(argv: list[str]) -> int:
         text = report(config, day)
         print(text)
         telegram_send(config.token, config.report_chats + config.alert_chats, text)
+        if len(argv) <= 2:  # the scheduled morning run: the developer's technical summary too
+            import opsshield
+
+            telegram_send(config.token, config.alert_chats, opsshield.tech_digest(config, now()))
         return 0
     if command == "test":
         telegram_send(

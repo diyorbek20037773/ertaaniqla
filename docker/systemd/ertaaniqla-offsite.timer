@@ -1,0 +1,9 @@
+[Unit]
+Description=Erta aniqla off-site backup, daily 03:30 Tashkent (after the 02:00 dump)
+
+[Timer]
+OnCalendar=*-*-* 03:30:00 Asia/Tashkent
+Persistent=true
+
+[Install]
+WantedBy=timers.target

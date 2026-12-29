@@ -543,3 +543,43 @@ def test_start_reply_failure_is_only_logged(bot: Any, monkeypatch: pytest.Monkey
     monkeypatch.setattr(telegram, "api", fail)
     private = {"id": 7, "type": "private"}
     telegram.handle_update({"update_id": 1, "message": {"chat": private, "text": "/start"}})
+
+
+# --- private chats: team commands go to the host's ops bot (D-120) -------------------------------
+def test_team_command_is_queued_for_the_ops_bot(
+    bot: Any, monkeypatch: pytest.MonkeyPatch, tmp_path: Any
+) -> None:
+    bot.OPS_ALERT_CHAT_IDS = "2027"
+    bot.OPS_REPORT_CHAT_IDS = "608, junk"
+    bot.OPS_INBOX_DIR = str(tmp_path)
+    sent: list[dict[str, Any]] = []
+    monkeypatch.setattr(telegram, "api", lambda method, **params: sent.append(params))
+    viewer = {"id": 608, "type": "private"}
+    telegram.handle_update(
+        {"update_id": 1, "message": {"chat": viewer, "text": "/hisobot 2026-12-28"}}
+    )
+    files = list(tmp_path.glob("*.json"))
+    assert len(files) == 1 and not list(tmp_path.glob(".*"))
+    item = json.loads(files[0].read_text(encoding="utf-8"))
+    assert (item["chat_id"], item["command"], item["args"]) == (608, "hisobot", ["2026-12-28"])
+    # a stranger, a group, plain words and odd arguments are never queued
+    stranger = {"id": 99, "type": "private"}
+    telegram.handle_update({"update_id": 2, "message": {"chat": stranger, "text": "/status"}})
+    group = {"id": 2027, "type": "group"}
+    telegram.handle_update({"update_id": 3, "message": {"chat": group, "text": "/status"}})
+    admin = {"id": 2027, "type": "private"}
+    telegram.handle_update({"update_id": 4, "message": {"chat": admin, "text": "status"}})
+    telegram.handle_update({"update_id": 5, "message": {"chat": admin, "text": "/x; rm -rf /"}})
+    assert len(list(tmp_path.glob("*.json"))) == 1 and not sent
+
+
+def test_team_command_without_an_inbox_says_so(
+    bot: Any, monkeypatch: pytest.MonkeyPatch, tmp_path: Any
+) -> None:
+    bot.OPS_ALERT_CHAT_IDS = "2027"
+    bot.OPS_INBOX_DIR = str(tmp_path / "missing")
+    sent: list[dict[str, Any]] = []
+    monkeypatch.setattr(telegram, "api", lambda method, **params: sent.append(params))
+    admin = {"id": 2027, "type": "private"}
+    telegram.handle_update({"update_id": 1, "message": {"chat": admin, "text": "/status@bot"}})
+    assert [params["text"] for params in sent] == [telegram.OPS_UNAVAILABLE]

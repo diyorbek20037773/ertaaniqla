@@ -92,13 +92,17 @@ def test_report_text() -> None:
         HOSTS,
     )
     before = opsbot.Stats(visitors=1)
-    text = opsbot.format_report(dt.date(2026, 12, 10), stats, before, lambda p: f"T{p}")
-    assert "10-dekabr 2026 (payshanba)" in text
-    assert "Tashrif buyuruvchilar: <b>2</b> (+100% oldingi kunga nisbatan)" in text
-    assert "Telefondan: 50%" in text and "o'zbekcha 50%" in text
-    assert "• Telegram — 1" in text and "T/uz/" in text
+    text = opsbot.format_report(
+        dt.date(2026, 12, 10), stats, before, lambda p: f"T{p}", "kun davomida 100.00% ishladi"
+    )
+    assert "10-dekabr 2026, payshanba" in text
+    assert "Tashrif buyuruvchilar  2  (+100% kechagiga nisbatan)" in text
+    assert "50% / 50%" in text and "Til: o'zbekcha" in text
+    assert "Telegram" in text and "1  (50%)" in text and "T/uz/" in text
+    assert "<b>Sayt holati:</b> kun davomida 100.00% ishladi" in text
+    assert text.count("<pre>") == text.count("</pre>") == 2
     empty = opsbot.format_report(dt.date(2026, 12, 10), opsbot.Stats(), None, str)
-    assert "<b>0</b>" in empty and "Qayerdan" not in empty
+    assert "Tashrif buyuruvchilar  0" in empty and "Qayerdan" not in empty
 
 
 def test_chat_ids_and_env(tmp_path: Path) -> None:
@@ -249,6 +253,7 @@ def test_dns_outage_restarts_no_container(monkeypatch: pytest.MonkeyPatch, no_sl
     for check in ("disk_problem", "memory_problem", "backup_problem"):
         monkeypatch.setattr(opsbot, check, lambda: None)
     monkeypatch.setattr(opsbot, "cert_problem", lambda site, origin: None)
+    monkeypatch.setattr(opsbot, "shield_problems", lambda: [])
     config = opsbot.Config("t", ["1"], [], SITE, Path("."))
     assert [p.key for p in opsbot.find_problems(config)] == ["dns"]
 

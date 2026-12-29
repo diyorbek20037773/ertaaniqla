@@ -1,0 +1,11 @@
+# Weekly off-site copy of the media files too (DECISIONS D-120), split into parts the bot can send.
+[Unit]
+Description=Erta aniqla off-site backup (database + media)
+After=docker.service network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+WorkingDirectory=/srv/ertaaniqla/prod
+ExecStart=/usr/bin/python3 /srv/ertaaniqla/prod/docker/scripts/opsbot.py offsite --media
+TimeoutStartSec=60min

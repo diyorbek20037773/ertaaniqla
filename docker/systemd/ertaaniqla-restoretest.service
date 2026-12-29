@@ -1,0 +1,12 @@
+# Restore test (DECISIONS D-120): the newest dump restored into a throw-away PostgreSQL
+# container without network, counted and timed; the result goes to the alert chats.
+[Unit]
+Description=Erta aniqla restore test
+After=docker.service network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+WorkingDirectory=/srv/ertaaniqla/prod
+ExecStart=/usr/bin/python3 /srv/ertaaniqla/prod/docker/scripts/opsbot.py restore-test
+TimeoutStartSec=45min

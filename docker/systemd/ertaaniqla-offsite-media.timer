@@ -1,0 +1,9 @@
+[Unit]
+Description=Erta aniqla off-site media backup, Sundays 04:00 Tashkent
+
+[Timer]
+OnCalendar=Sun *-*-* 04:00:00 Asia/Tashkent
+Persistent=true
+
+[Install]
+WantedBy=timers.target
