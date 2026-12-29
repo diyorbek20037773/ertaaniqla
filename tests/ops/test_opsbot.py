@@ -183,6 +183,76 @@ def test_watchdog_survives_a_broken_state_file(tmp_path: Path) -> None:
     assert json.loads(state.read_text()) == {}
 
 
+# --- DNS outage is not a site outage (D-119) -----------------------------------------------------
+SITE = "https://ertaaniqla.uz"
+
+
+def dns_down(*args: Any, **kwargs: Any) -> Any:
+    raise OSError("Temporary failure in name resolution")
+
+
+@pytest.fixture
+def no_sleep(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(opsbot.time, "sleep", lambda seconds: None)
+
+
+def test_site_is_checked_at_the_origin_not_through_dns(monkeypatch: pytest.MonkeyPatch) -> None:
+    asked: list[tuple[str, str]] = []
+
+    def origin(site: str, path: str, origin: str) -> int:
+        asked.append((path, origin))
+        return 200
+
+    monkeypatch.setattr(opsbot, "origin_status", origin)
+    monkeypatch.setattr(opsbot.socket, "getaddrinfo", dns_down)
+    assert opsbot.site_problem(SITE, "127.0.0.1") is None
+    assert asked == [("/healthz/", "127.0.0.1"), ("/uz/", "127.0.0.1")]
+
+    monkeypatch.setattr(opsbot, "origin_status", lambda site, path, origin: 502)
+    down = opsbot.site_problem(SITE, "127.0.0.1")
+    assert down is not None and down.fix is not None
+
+
+def test_dns_outage_is_reported_never_repaired(
+    monkeypatch: pytest.MonkeyPatch, no_sleep: None
+) -> None:
+    monkeypatch.setattr(opsbot.socket, "getaddrinfo", dns_down)
+    problem = opsbot.dns_problem(SITE)
+    assert problem is not None and problem.key == "dns" and problem.fix is None
+    assert "ertaaniqla.uz" in problem.title and "registrator" in problem.hint
+    monkeypatch.setattr(opsbot.socket, "getaddrinfo", lambda *a, **k: [("addr",)])
+    assert problem.healthy() and opsbot.dns_problem(SITE) is None
+
+
+def test_one_cached_answer_in_three_counts_as_resolving(
+    monkeypatch: pytest.MonkeyPatch, no_sleep: None
+) -> None:
+    answers = iter([OSError(), OSError(), [("addr",)]])
+
+    def flaky(*args: Any, **kwargs: Any) -> Any:
+        answer = next(answers)
+        if isinstance(answer, Exception):
+            raise answer
+        return answer
+
+    monkeypatch.setattr(opsbot.socket, "getaddrinfo", flaky)
+    assert opsbot.resolves("ertaaniqla.uz")
+
+
+def test_dns_outage_restarts_no_container(monkeypatch: pytest.MonkeyPatch, no_sleep: None) -> None:
+    """2026-12-29: the registrar's name servers went dark and the watchdog restarted «web»."""
+    healthy = [{"Service": s, "State": "running", "Health": "healthy"} for s in opsbot.SERVICES]
+    containers = opsbot.Containers.parse(json.dumps(healthy))
+    monkeypatch.setattr(opsbot.Containers, "read", classmethod(lambda cls: containers))
+    monkeypatch.setattr(opsbot.socket, "getaddrinfo", dns_down)
+    monkeypatch.setattr(opsbot, "origin_status", lambda site, path, origin: 200)
+    for check in ("disk_problem", "memory_problem", "backup_problem"):
+        monkeypatch.setattr(opsbot, check, lambda: None)
+    monkeypatch.setattr(opsbot, "cert_problem", lambda site, origin: None)
+    config = opsbot.Config("t", ["1"], [], SITE, Path("."))
+    assert [p.key for p in opsbot.find_problems(config)] == ["dns"]
+
+
 @pytest.mark.parametrize(
     ("referer", "ua", "source"),
     [

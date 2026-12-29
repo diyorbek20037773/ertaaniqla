@@ -10,7 +10,9 @@ systemd timers in docker/systemd/, and talks through the portal's Telegram bot.
 
 Config comes from the checkout's .env: TELEGRAM_NEWS_BOT_TOKEN, OPS_ALERT_CHAT_IDS,
 OPS_REPORT_CHAT_IDS (comma-separated chat ids — a person gets theirs by sending /start to the
-bot), SITE_BASE_URL. State (open problems) lives in OPS_STATE_DIR (/var/lib/ertaaniqla-ops).
+bot), SITE_BASE_URL, OPS_ORIGIN (where this server's nginx listens, default 127.0.0.1: the site
+is checked there, so a DNS outage is reported as one and not "fixed" by restarting containers —
+D-119). State (open problems) lives in OPS_STATE_DIR (/var/lib/ertaaniqla-ops).
 Nothing here stores visitors' data: the report only counts the (already anonymised) log lines.
 """
 
@@ -18,6 +20,7 @@ from __future__ import annotations
 
 import datetime as dt
 import html
+import http.client
 import json
 import os
 import re
@@ -34,6 +37,7 @@ from collections import Counter
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import Any
 from zoneinfo import ZoneInfo
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -90,6 +94,7 @@ class Config:
     report_chats: list[str]
     site: str
     state_dir: Path
+    origin: str = "127.0.0.1"
 
     @classmethod
     def load(cls) -> Config:
@@ -100,6 +105,7 @@ class Config:
             report_chats=chat_ids(env.get("OPS_REPORT_CHAT_IDS", "")),
             site=env.get("SITE_BASE_URL", "https://ertaaniqla.uz").rstrip("/"),
             state_dir=Path(env.get("OPS_STATE_DIR", "/var/lib/ertaaniqla-ops")),
+            origin=env.get("OPS_ORIGIN", "127.0.0.1") or "127.0.0.1",
         )
 
 
@@ -144,6 +150,55 @@ def http_status(url: str) -> int:
         return int(error.code)
     except OSError:
         return 0
+
+
+class OriginHTTPS(http.client.HTTPSConnection):
+    """HTTPS to `origin` (this server's nginx) under the site's own name — the same SNI, Host and
+    certificate check a visitor gets, without asking DNS where the site is (D-119)."""
+
+    def __init__(self, host: str, origin: str, **kwargs: Any) -> None:
+        super().__init__(host, **kwargs)
+        self.origin = origin
+
+    def connect(self) -> None:
+        sock = socket.create_connection((self.origin, self.port), self.timeout)
+        self.sock = self._context.wrap_socket(sock, server_hostname=self.host)  # type: ignore[attr-defined]
+
+
+def origin_status(site: str, path: str, origin: str) -> int:
+    """Status of site+path served by `origin`; 0 when it cannot be reached at all."""
+    parts = urllib.parse.urlsplit(site)
+    if parts.scheme != "https" or not parts.hostname:
+        return http_status(site + path)
+    connection = OriginHTTPS(
+        parts.hostname,
+        origin,
+        port=parts.port or 443,
+        timeout=HTTP_TIMEOUT,
+        context=ssl.create_default_context(),
+    )
+    try:
+        connection.request("GET", path, headers={"User-Agent": "ertaaniqla-opsbot/1.0"})
+        return int(connection.getresponse().status)
+    except (OSError, http.client.HTTPException):
+        return 0
+    finally:
+        connection.close()
+
+
+def resolves(host: str, attempts: int = 3, pause: float = 2.0) -> bool:
+    """Does the name resolve? While a registrar's name servers are failing, resolver caches
+    still answer now and then — one answer in `attempts` counts as resolving, so only a name
+    that is really gone raises (and flaps) the alarm."""
+    for attempt in range(attempts):
+        try:
+            if socket.getaddrinfo(host, 443, type=socket.SOCK_STREAM):
+                return True
+        except OSError:
+            pass
+        if attempt + 1 < attempts:
+            time.sleep(pause)
+    return False
 
 
 def now() -> dt.datetime:
@@ -246,9 +301,13 @@ def container_problems(containers: Containers) -> list[Problem]:
     return problems
 
 
-def site_problem(site: str) -> Problem | None:
+def site_problem(site: str, origin: str = "127.0.0.1") -> Problem | None:
+    """The site as this server serves it. Checked at the origin, not through DNS: on 2026-12-29
+    the registrar's name servers went dark, the old check could not find the site and
+    restarted «web» for nothing (D-119). DNS is dns_problem's business."""
+
     def healthy() -> bool:
-        return http_status(f"{site}/healthz/") == 200 and http_status(f"{site}/uz/") == 200
+        return all(origin_status(site, path, origin) == 200 for path in ("/healthz/", "/uz/"))
 
     if healthy():
         return None
@@ -274,6 +333,22 @@ def site_problem(site: str) -> Problem | None:
         healthy=healthy,
         fix=fix,
         hint="Serverda: docker compose ps; docker compose logs --tail 100 web nginx",
+    )
+
+
+def dns_problem(site: str) -> Problem | None:
+    """Visitors cannot find the site: its name does not resolve. Nothing on this server can fix
+    that (the domain's name servers are the registrar's), so it is reported, never "repaired"."""
+    host = urllib.parse.urlsplit(site).hostname or ""
+    if not host or resolves(host):
+        return None
+    return Problem(
+        key="dns",
+        title=f"«{host}» domeni DNS'da topilmayapti — tashrifchilar saytni ocholmaydi "
+        "(server va sayt o'zi ishlayapti)",
+        healthy=lambda: resolves(host),
+        hint=f"Domen registratori (NS serverlari) javob bermayapti — unga murojaat qiling. "
+        f"Tekshirish: dig +trace {host}",
     )
 
 
@@ -327,11 +402,11 @@ def memory_problem() -> Problem | None:
     )
 
 
-def cert_days_left(host: str) -> int | None:
+def cert_days_left(host: str, origin: str = "") -> int | None:
     try:
         context = ssl.create_default_context()
         with (
-            socket.create_connection((host, 443), timeout=HTTP_TIMEOUT) as sock,
+            socket.create_connection((origin or host, 443), timeout=HTTP_TIMEOUT) as sock,
             context.wrap_socket(sock, server_hostname=host) as tls,
         ):
             not_after = str((tls.getpeercert() or {}).get("notAfter", ""))
@@ -341,15 +416,15 @@ def cert_days_left(host: str) -> int | None:
     return (expires - dt.datetime.now(dt.UTC)).days
 
 
-def cert_problem(site: str) -> Problem | None:
+def cert_problem(site: str, origin: str = "") -> Problem | None:
     host = urllib.parse.urlsplit(site).hostname or ""
-    days = cert_days_left(host)
+    days = cert_days_left(host, origin)
     if days is None or days >= CERT_MIN_DAYS:
         return None
     return Problem(
         key="cert",
         title=f"SSL sertifikat {days} kundan keyin tugaydi",
-        healthy=lambda: (cert_days_left(host) or 0) >= CERT_MIN_DAYS,
+        healthy=lambda: (cert_days_left(host, origin) or 0) >= CERT_MIN_DAYS,
         hint="Serverda: docker compose logs --tail 50 certbot (yangilanish ishlamayapti)",
     )
 
@@ -385,19 +460,22 @@ def find_problems(config: Config) -> list[Problem]:
     disk = disk_problem()
     if disk:
         problems.append(disk)
+    dns = dns_problem(config.site)  # outside this server: no deploy grace, no repair
+    if dns:
+        problems.append(dns)
     containers = Containers.read()
     if containers.youngest_age(now()) < DEPLOY_GRACE:
         return problems  # a deploy (or a fix) is running: give the containers time
     problems += container_problems(containers)
     if not any(p.key in ("container:web", "container:nginx") for p in problems):
-        site = site_problem(config.site)
+        site = site_problem(config.site, config.origin)
         if site:
             problems.append(site)
     for check in (memory_problem, backup_problem):
         found = check()
         if found:
             problems.append(found)
-    cert = cert_problem(config.site)
+    cert = cert_problem(config.site, config.origin)
     if cert:
         problems.append(cert)
     return problems

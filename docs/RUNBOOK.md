@@ -252,7 +252,8 @@ the external GitHub probe (`monitor.yml`, `MONITOR_URL`) covers «the whole VPS 
 | Check (every 5 min) | Automatic fix | Then |
 |---|---|---|
 | a service (web, worker, beat, nginx, db, redis, backup) not running / unhealthy | `docker compose up -d` / `restart` it | re-check; 2 attempts, then hourly reminders |
-| `/healthz/` or `/uz/` not 200 | `nginx -s reload` (stale upstream after a manual restart), then restart `web` | re-check |
+| `/healthz/` or `/uz/` not 200 **at the origin** (127.0.0.1:443 under the site's name, `OPS_ORIGIN`; D-119) | `nginx -s reload` (stale upstream after a manual restart), then restart `web` | re-check |
+| the domain does not resolve (3 tries) | — never «repaired»: the name servers are the registrar's (Eskiz) | alert with a hint; contact the registrar |
 | disk ≥ 85 % | builder cache, dangling images, journal, apt cache (the rollback image stays) | alert if still ≥ 90 % |
 | last backup > 26 h | run `backup.sh` now | re-check |
 | RAM < 150 MB available, TLS < 14 days | — (alert with a hint) | hourly reminders |
