@@ -282,6 +282,62 @@ python3 docker/scripts/opsbot.py report 2026-12-10    # a report for a given day
 journalctl -u ertaaniqla-watchdog -n 50               # what the watchdog did
 ```
 
+### 4.5 Kiberqalqon, SLA, off-site copies, restore test (D-120)
+
+`docker/scripts/opsshield.py` is the second half of the ops bot (same timers, same bot).
+
+| What | When | Automatic action |
+|---|---|---|
+| metrics sample (CPU, RAM, disk, response ms, site, DNS → `/var/lib/ertaaniqla-ops/metrics.jsonl`) | every 5 min (watchdog) | — |
+| a port listening outside loopback other than 22/80/443 | every 5 min | alert (stop the program that opened it) |
+| a ufw rule for another port / ufw off | every 5 min | rule **deleted** / ufw **enabled** |
+| a container port published past nginx | every 5 min | `DROP` in `DOCKER-USER` (remove the `ports:` from compose) |
+| fail2ban / unattended-upgrades stopped | every 5 min | restarted |
+| weak sshd settings (password login, root password login, many tries) | every 5 min | alert only |
+| external scan: all TCP ports, TLS, certificate, headers, sensitive paths | Mon 03:17 Tashkent (GitHub `security-scan.yml`) | result to Telegram, ❌ fails the run |
+| encrypted DB dump → Telegram | daily 03:30 | — (alert on failure) |
+| encrypted media archive → Telegram | Sun 04:00 | — |
+| restore test (latest dump → throw-away postgres, `--network none`) | Sun 05:00 | result + RTO to Telegram |
+
+The shield never touches 22, 80 or 443 and never opens anything. Something it closed that
+should be open → add the port to `ALLOWED_TCP` in `opsshield.py` in a reviewed commit (then
+open it in ufw); otherwise it is closed again within 5 minutes.
+
+**Bot commands** (private chat with @ertaaniqla_news_bot; only the chat ids in `.env`):
+everyone — `/status`, `/hisobot [YYYY-MM-DD]`, `/sla`, `/grafik`, `/yordam`; admin
+(`OPS_ALERT_CHAT_IDS`) — `/xavfsizlik`, `/backup [yubor [media]]`, `/restore_test`. The webhook
+only drops a JSON file into `/var/lib/ertaaniqla-ops/inbox` (mounted in `web` as `/ops-inbox`);
+`ertaaniqla-inbox.path` starts the host bot, which checks the chat id and role again. A reply
+«Server buyruqlari hozircha ulanmagan» = the inbox is missing or not writable by uid 1000 →
+run `install_opsbot.sh` and `dc up -d web`.
+
+**SLA terms in the reports:** availability = share of 5-min samples with the site reachable by
+users (origin **and** DNS; a missing sample — server or watchdog down — counts as down), target
+99.9 % (≈ 43 min a month). RPO = how much data a disaster may lose: ≤ 24 h (nightly dump). RTO =
+how long restoring the database takes: measured by the weekly restore test.
+
+```bash
+sudo bash docker/scripts/install_opsbot.sh          # timers, inbox (uid 1000), the bot's command menu
+dc up -d web                                        # once, so web gets the /ops-inbox mount
+sudo bash docker/scripts/set_backup_passphrase.sh   # developer only: types the passphrase (≥ 16)
+python3 docker/scripts/opsbot.py status|security|sla   # print the reports here, send nothing
+python3 docker/scripts/opsbot.py offsite [--media]  # send an encrypted copy now
+python3 docker/scripts/opsbot.py restore-test       # run the restore test now
+gh workflow run security-scan.yml                   # external scan now (from the laptop)
+journalctl -u ertaaniqla-offsite -u ertaaniqla-restoretest -n 50
+```
+
+**Restoring from an off-site copy** (the passphrase is kept by the developer outside the
+server — without it the copies cannot be read): download every part of the file from the
+Telegram chat (`…part1of3`, `…part2of3`, …; a single file has no suffix), then
+
+```bash
+cat <name>.enc.part* > backup.enc                   # one file: just rename it
+openssl enc -d -aes-256-cbc -pbkdf2 -iter 600000 -md sha256 -in backup.enc -out backup.dump
+sha256sum backup.dump                               # starts with the hash in the caption
+# then restore.sh with backup.dump; media (media-YYYYMMDD.tar.gz): tar -xzf … -C <media volume>
+```
+
 ## 5. Routine operations
 
 | When | What |
