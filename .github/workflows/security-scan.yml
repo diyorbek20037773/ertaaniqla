@@ -1,0 +1,47 @@
+# Kiberqalqon, outside view (DECISIONS D-120): once a week production is scanned from the internet
+# like an attacker would (docker/scripts/security_scan.sh: all TCP ports, TLS, security headers,
+# files that must never be served). The result goes to the Telegram alert chat either way; a
+# finding also fails the run. Inside the server the ops bot's shield checks every 5 minutes.
+# Needs: repository variable MONITOR_URL; secrets TELEGRAM_BOT_TOKEN, TELEGRAM_ALERT_CHAT_ID.
+name: Security scan
+
+on:
+  schedule:
+    - cron: "17 22 * * 0"  # Monday 03:17 Tashkent
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  scan:
+    name: external scan of production
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    if: vars.MONITOR_URL != ''
+    env:
+      URL: ${{ vars.MONITOR_URL }}
+      TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+      TELEGRAM_ALERT_CHAT_ID: ${{ secrets.TELEGRAM_ALERT_CHAT_ID }}
+      RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install nmap
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq nmap >/dev/null
+      - name: Scan
+        id: scan
+        run: |
+          set +e
+          bash docker/scripts/security_scan.sh "${URL}" > report.md
+          echo "status=$?" >> "$GITHUB_OUTPUT"
+          tee -a "$GITHUB_STEP_SUMMARY" < report.md
+      - name: Report
+        run: |
+          source docker/scripts/notify.sh
+          findings="$(grep -c '^- ❌' report.md || true)"
+          if [[ "${{ steps.scan.outputs.status }}" == "0" ]]; then
+            notify_telegram "🛡 Haftalik tashqi xavfsizlik skaneri: ✅ muammo topilmadi (portlar, TLS, headerlar, maxfiy fayllar). ${RUN_URL}"
+          else
+            notify_telegram "🛡 Haftalik tashqi xavfsizlik skaneri: ❌ ${findings} ta muammo — $(grep '^- ❌' report.md | head -3 | sed 's/^- ❌ //' | paste -sd ';' -). ${RUN_URL}"
+            exit 1
+          fi
