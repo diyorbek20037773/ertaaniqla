@@ -74,7 +74,10 @@ jobs:
       - name: translations complete (uz, ru)
         run: uv run python scripts/check_translations.py
       - name: pip-audit
-        run: uv export --frozen --no-dev --format requirements-txt -o /tmp/req.txt && uv run pip-audit -r /tmp/req.txt --strict
+        # CVE-2026-137940 (Pillow ImageMath INT32_MIN / -1 crash on a crafted TIFF): no fixed
+        # release yet; nothing here runs ImageMath on uploaded images (only qrcode on its own
+        # generated codes). Drop the ignore as soon as a fixed Pillow is out (2026-12-29).
+        run: uv export --frozen --no-dev --format requirements-txt -o /tmp/req.txt && uv run pip-audit -r /tmp/req.txt --strict --ignore-vuln CVE-2026-137940
       - name: django check --deploy (prod settings, dummy env)
         env:
           DJANGO_SETTINGS_MODULE: config.settings.prod
