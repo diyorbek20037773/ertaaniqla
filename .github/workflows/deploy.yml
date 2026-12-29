@@ -71,6 +71,7 @@ jobs:
           GIT_SHA: ${{ inputs.git_sha }}
           SMOKE_URL: https://${{ vars.DOMAIN }}
           SMOKE_AUTH: ${{ secrets.SMOKE_AUTH }}
+          SMOKE_RESOLVE: ${{ vars.DEPLOY_HOST }}  # test the deployed server, not DNS (D-119)
           AUTO_ROLLBACK: ${{ inputs.auto_rollback && '1' || '0' }}
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           TELEGRAM_ALERT_CHAT_ID: ${{ secrets.TELEGRAM_ALERT_CHAT_ID }}

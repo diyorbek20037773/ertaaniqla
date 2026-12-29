@@ -10,18 +10,26 @@ ENV_LABEL="${DEPLOY_ENV:-$BASE}"
 [[ -f "$(dirname "$0")/notify.sh" ]] && source "$(dirname "$0")/notify.sh"
 AUTH=()
 [[ -n "${SMOKE_AUTH:-}" ]] && AUTH=(-u "${SMOKE_AUTH}")
+# SMOKE_RESOLVE=<IPv4 of the server just deployed>: test that server whatever DNS says — the
+# registrar's name servers can be down while the server is fine (D-119, 2026-12-29)
+RESOLVE=()
+if [[ "${SMOKE_RESOLVE:-}" =~ ^[0-9]+(\.[0-9]+){3}$ ]]; then
+  HOST="${BASE#*://}"; HOST="${HOST%%/*}"; HOST="${HOST%%:*}"
+  RESOLVE=(--resolve "${HOST}:443:${SMOKE_RESOLVE}" --resolve "${HOST}:80:${SMOKE_RESOLVE}")
+  echo "smoke test against ${SMOKE_RESOLVE} (DNS not used)"
+fi
 # pages that are always public; a section switched off in the CMS (D-087) is never listed here
 PATHS=(/readyz/ /uz/ /ru/ /oz/ /uz/ayollar/ /uz/yangiliklar/ /uz/ayollar/qayerga-murojaat/ /sitemap.xml)
 FAILED=0
 for path in "${PATHS[@]}"; do
-  code="$(curl -sS "${AUTH[@]}" -o /dev/null -w '%{http_code}' --max-time 20 -L "${BASE}${path}" || echo 000)"
+  code="$(curl -sS "${AUTH[@]}" "${RESOLVE[@]}" -o /dev/null -w '%{http_code}' --max-time 20 -L "${BASE}${path}" || echo 000)"
   if [[ "${code}" == "200" ]]; then
     echo "OK   ${code} ${path}"
   else
     echo "FAIL ${code} ${path}"; FAILED=1
   fi
 done
-if ! curl -sS "${AUTH[@]}" --max-time 20 "${BASE}/readyz/" | grep -q '"ok"'; then
+if ! curl -sS "${AUTH[@]}" "${RESOLVE[@]}" --max-time 20 "${BASE}/readyz/" | grep -q '"ok"'; then
   echo "FAIL readyz body"; FAILED=1
 fi
 if [[ "${FAILED}" == "1" ]]; then
