@@ -338,6 +338,243 @@ sha256sum backup.dump                               # starts with the hash in th
 # then restore.sh with backup.dump; media (media-YYYYMMDD.tar.gz): tar -xzf … -C <media volume>
 ```
 
+### 4.6 Kalitlarni yangilash (secret rotation) — «.env o'g'irlangan bo'lsa»
+
+Use when the production `.env`, a `.env.bak-*` copy or a laptop copy of it may have been seen by
+someone else, or somebody unknown may have logged in to the server. §6 is the short reference
+table; this is the incident procedure, in order.
+
+**What a stolen `.env` gives, and what it does not.** `db` and `redis` are not published to the
+internet (only nginx 80/443; the shield drops anything else), so `POSTGRES_PASSWORD` alone does
+not open the database from outside. The dangerous pairs: `PII_ENCRYPTION_KEYS` + any dump = the
+personal data in clear; `OPS_BACKUP_PASSPHRASE` + `TELEGRAM_NEWS_BOT_TOKEN` = the bot can copy the
+encrypted off-site dumps out of the admin chat and the passphrase opens them; `DJANGO_SECRET_KEY`
+= forged sessions / password-reset links and the Telegram webhook secret.
+
+**Rules.** The developer generates or types every new value **on the server**; it never goes
+through a chat, an issue, e-mail or a commit. The commands below write new values into `.env`
+without printing them. Here `dc` = plain `docker compose` in `/srv/ertaaniqla/prod` (the `.env`
+sets `COMPOSE_FILE` and the project; do **not** use the alias at the top of this file — it lacks
+`compose.small.yml`). A changed variable needs the container **re-created** (`dc up -d …`), not
+`restart`; after `web` is re-created run `dc exec nginx nginx -s reload` (stale upstream → 502).
+
+```bash
+ssh -i ~/.ssh/ertaaniqla root@217.29.115.144
+cd /srv/ertaaniqla/prod
+cp -p .env ".env.bak-$(date +%Y%m%d)-rotate"        # once, before the first change
+# helper for this shell only: set VAR=value in .env, keep owner deploy and mode 600, print nothing
+setenv() { grep -q "^$1=" .env || echo "$1=" >> .env; sed -i "s|^$1=.*|$1=$2|" .env; chown deploy:deploy .env; chmod 600 .env; }
+```
+
+#### Step 0 — contain (first 15 minutes)
+
+```bash
+last -ai | head -20                                  # who logged in, from where
+journalctl -u ssh --since -14d | grep -E "Accepted|Invalid user" | tail -50
+cat /root/.ssh/authorized_keys /home/deploy/.ssh/authorized_keys   # 1 line each: developer, GitHub deploy
+awk -F: '$3>=1000 && $3<65534 {print $1}' /etc/passwd             # only: deploy
+getent group sudo docker                             # nobody unexpected
+ls -la /etc/cron.d /var/spool/cron/crontabs; systemctl list-timers --all --no-pager
+docker ps -a --format '{{.Names}}  {{.Image}}'       # only ertaaniqla-prod-* (and the migrate one-shot)
+git status --short                                   # checkout clean except .env*
+python3 docker/scripts/opsbot.py security            # ports, ufw, fail2ban, SSH logins 24 h
+sshd -T | grep -E "^(passwordauthentication|permitrootlogin)"   # no / without-password
+```
+
+Anything unexplained (a key, user, cron job, container, a root login from an unknown IP) → the
+host is **compromised**: do not clean it. Build a new VPS (§1.3), restore the latest dump (§3.1),
+rotate everything below **on the new host**, move DNS; ask dicloud to keep the old VPS powered
+off for evidence. Nothing unexplained → rotate in place, in this order:
+
+| # | Secret | Protects | Who | Restart |
+|---|---|---|---|---|
+| 1 | developer SSH key (`~/.ssh/ertaaniqla` → `/root/.ssh/authorized_keys`) | root on the VPS | developer | — |
+| 2 | GitHub deploy key (`DEPLOY_SSH_KEY`, env `prod` → `/home/deploy/.ssh/authorized_keys`) | deploys | developer | — |
+| 3 | `TELEGRAM_NEWS_BOT_TOKEN` | news webhook, ops bot, off-site copies in Telegram | developer (@BotFather) | web worker beat |
+| 4 | `OPS_BACKUP_PASSPHRASE` | off-site copies | developer (types it) | — |
+| 5 | `DJANGO_SECRET_KEY` | sessions, reset links, webhook secret | developer (runs the command) | web worker beat |
+| 6 | `POSTGRES_PASSWORD` (+ `DATABASE_URL`) | database | developer (runs the command) | web worker beat backup |
+| 7 | `PII_ENCRYPTION_KEYS` | personal data in DB and dumps | developer (runs the command) | web worker beat, twice |
+| 8 | `TURNSTILE_SECRET_KEY` | form anti-spam | developer (Cloudflare) | web worker |
+| 9 | `METRICS_BASIC_AUTH` | `/metrics` | developer (runs the command) | web |
+| 10 | `GRAFANA_ADMIN_PASSWORD`, `SONAR_DB_PASSWORD` | services **not running** on the small server | developer | — |
+
+Empty today, nothing to rotate: `RESTIC_PASSWORD`, `AWS_*`, `S3_*`, `SENTRY_DSN`, `TELEGRAM_BOT_TOKEN`
+(server), `EMAIL_URL` has no credentials. If one of them is set later, rotate it at its provider
+and per §6. Redis has no password: it is reachable only inside the compose network.
+
+#### 1. Developer SSH key (laptop, PowerShell)
+
+```powershell
+ssh-keygen -t ed25519 -f $HOME\.ssh\ertaaniqla-new -C "ertaaniqla root"      # with a passphrase
+type $HOME\.ssh\ertaaniqla-new.pub | ssh -i $HOME\.ssh\ertaaniqla root@217.29.115.144 "cat >> /root/.ssh/authorized_keys"
+ssh -i $HOME\.ssh\ertaaniqla-new root@217.29.115.144 true                      # must work before the next line
+$old = (Get-Content $HOME\.ssh\ertaaniqla.pub).Split(' ')[1]
+ssh -i $HOME\.ssh\ertaaniqla-new root@217.29.115.144 "sed -i '\|$old|d' /root/.ssh/authorized_keys"
+ssh -i $HOME\.ssh\ertaaniqla root@217.29.115.144 true                          # must fail: Permission denied
+Remove-Item $HOME\.ssh\ertaaniqla, $HOME\.ssh\ertaaniqla.pub
+Rename-Item $HOME\.ssh\ertaaniqla-new ertaaniqla; Rename-Item $HOME\.ssh\ertaaniqla-new.pub ertaaniqla.pub
+```
+
+#### 2. GitHub deploy key (laptop, in an empty temp folder)
+
+```powershell
+ssh-keygen -t ed25519 -N '""' -C "github-deploy" -f deploy_new
+type deploy_new.pub | ssh -i $HOME\.ssh\ertaaniqla root@217.29.115.144 "cat >> /home/deploy/.ssh/authorized_keys"
+ssh -i deploy_new deploy@217.29.115.144 "docker compose version"               # works
+gh secret set DEPLOY_SSH_KEY --env prod < deploy_new
+type deploy_new.pub | ssh -i $HOME\.ssh\ertaaniqla root@217.29.115.144 "cat > /home/deploy/.ssh/authorized_keys"   # only the new key remains
+Remove-Item deploy_new, deploy_new.pub                                         # the private key lives only in GitHub now
+gh run list -w ci.yml -b master -L 1; gh run rerun <id>                        # redeploys the same commit; must go green
+```
+
+#### 3. Telegram bot token (`TELEGRAM_NEWS_BOT_TOKEN`)
+
+@BotFather → `/mybots` → @ertaaniqla_news_bot → *API Token* → *Revoke current token* (the old
+token stops working at once). On the server:
+
+```bash
+read -rsp "Yangi bot token: " t; echo; setenv TELEGRAM_NEWS_BOT_TOKEN "$t"; unset t
+dc up -d --no-deps --wait web worker beat && dc exec nginx nginx -s reload
+dc exec web python manage.py telegram_news setup    # new token → new webhook secret
+dc exec web python manage.py telegram_news status   # pending_update_count: 0, no last_error_message
+python3 docker/scripts/opsbot.py test               # the host bot reads .env on every run — no restart
+```
+
+Check: `/status` in the bot answers. The alerts bot of GitHub Actions (repo secrets
+`TELEGRAM_BOT_TOKEN`, `TELEGRAM_ALERT_CHAT_ID`) is a different bot and is not in the server `.env`;
+rotate it only if the laptop or the GitHub account leaked: revoke in @BotFather → `gh secret set
+TELEGRAM_BOT_TOKEN` (asks without echo) → `gh workflow run security-scan.yml` → the result arrives.
+
+#### 4. Off-site backup passphrase (`OPS_BACKUP_PASSPHRASE`)
+
+```bash
+ssh -t -i ~/.ssh/ertaaniqla root@217.29.115.144 bash /srv/ertaaniqla/prod/docker/scripts/set_backup_passphrase.sh
+python3 docker/scripts/opsbot.py offsite             # a new copy under the new passphrase (or /backup yubor)
+```
+
+≥ 16 characters (use the password manager's generator, 24+), no `' " \ $` backtick or space. Copies
+already in Telegram open **only with the old passphrase**: keep it in the password manager as
+«backup passphrase, copies until YYYY-MM-DD» while those copies exist — or, once a new copy and a
+restore test (step *Verify*) passed, delete the old copy messages in the chat (the leaked
+passphrase opens them).
+
+#### 5. `DJANGO_SECRET_KEY`
+
+```bash
+setenv DJANGO_SECRET_KEY "$(python3 -c 'import secrets; print(secrets.token_urlsafe(64))')"
+dc up -d --no-deps --wait web worker beat && dc exec nginx nginx -s reload
+dc exec web python manage.py telegram_news setup     # the webhook secret is derived from SECRET_KEY
+```
+
+Every CMS session ends (sessions live in Redis and are signed with the key) — editors log in
+again, their 2FA devices stay; password-reset links already sent stop working; the Telegram
+webhook answers 403 until `setup`. Do not add `SECRET_KEY_FALLBACKS`: cutting off stolen
+sessions is the point. Check: log in to `/cms/` with 2FA; `telegram_news status`.
+
+#### 6. `POSTGRES_PASSWORD` (at night: new app connections fail for ≈ 1 min)
+
+```bash
+new=$(openssl rand -hex 24)
+printf "ALTER USER ertaaniqla PASSWORD '%s';\n" "$new" | dc exec -T db psql -U ertaaniqla -q
+setenv POSTGRES_PASSWORD "$new"
+sed -i -E "s|^(DATABASE_URL=postgres://[^:]+:)[^@]*@|\1${new}@|" .env; chown deploy:deploy .env; chmod 600 .env
+unset new
+dc up -d --no-deps --wait web worker beat backup && dc exec nginx nginx -s reload
+dc exec -T backup /scripts/backup.sh && dc exec -T backup ls -la /backups | tail -3   # a fresh dump
+```
+
+`psql` inside the `db` container uses the local socket (`trust`), so it needs no password; the app
+connects over TCP (`scram-sha-256`). Compose builds `DATABASE_URL` / `PGPASSWORD` of web, worker,
+beat and backup from `POSTGRES_PASSWORD`. The `POSTGRES_PASSWORD` of the `db` service itself only
+matters when `pgdata` is first created — the `ALTER USER` is what changes it; `db` is not
+re-created (`--no-deps`). The restore test uses its own random password.
+
+#### 7. `PII_ENCRYPTION_KEYS` (newest first; rotation command `rotate_pii_keys`)
+
+```bash
+new=$(dc exec -T web python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())")
+sed -i "s|^PII_ENCRYPTION_KEYS=|PII_ENCRYPTION_KEYS=${new},|" .env; chown deploy:deploy .env; chmod 600 .env; unset new
+dc up -d --no-deps --wait web worker beat && dc exec nginx nginx -s reload
+dc exec web python manage.py rotate_pii_keys          # "<model>: N row(s) re-encrypted (…)", "done: N row(s)"
+# only after "done": drop the old key(s) = everything after the first comma
+sed -i -E "s|^(PII_ENCRYPTION_KEYS=[^,]+),.*|\1|" .env; chown deploy:deploy .env; chmod 600 .env
+dc up -d --no-deps --wait web worker beat && dc exec nginx nginx -s reload
+dc exec web python manage.py rotate_pii_keys          # again, with the new key only: succeeds = no row left on the old key
+```
+
+Never drop the old key before `rotate_pii_keys` printed `done` — rows still under it become
+unreadable. Dumps made before the rotation (`/backups`, 7 days; the Telegram copies) hold PII under
+the **old** key: keep it in the password manager as «PII key, dumps until YYYY-MM-DD» as long as
+those dumps exist. Check: open a recent form submission in the CMS — contact fields readable.
+
+#### 8. Turnstile (`TURNSTILE_SECRET_KEY`)
+
+Cloudflare dashboard (the client's account) → Turnstile → the site's widget → *Rotate Secret Key*.
+`TURNSTILE_SITE_KEY` is public (it is in every page), it does not need rotating.
+
+```bash
+read -rsp "Turnstile secret: " t; echo; setenv TURNSTILE_SECRET_KEY "$t"; unset t
+dc up -d --no-deps --wait web worker && dc exec nginx nginx -s reload
+```
+
+Check: send a test question through a public form → accepted; `dc logs --tail 100 web | grep -i turnstile` — no errors.
+
+#### 9–10. `METRICS_BASIC_AUTH`, `GRAFANA_ADMIN_PASSWORD`, `SONAR_DB_PASSWORD`
+
+```bash
+setenv METRICS_BASIC_AUTH "prometheus:$(openssl rand -hex 24)"
+dc up -d --no-deps --wait web && dc exec nginx nginx -s reload
+setenv GRAFANA_ADMIN_PASSWORD "$(openssl rand -hex 24)"   # monitoring profile is off (D-086): nothing to restart
+setenv SONAR_DB_PASSWORD "$(openssl rand -hex 24)"        # SonarQube is not running on this server
+```
+
+`/metrics` is also limited to internal networks by nginx. Grafana keeps its own copy of the admin
+password after its first start: if the monitoring profile is ever on, change it in Grafana too.
+
+#### Verify (after all steps)
+
+```bash
+for p in /uz/ /ru/ /healthz/; do curl -s -o /dev/null -w "$p %{http_code}\n" --resolve ertaaniqla.uz:443:127.0.0.1 https://ertaaniqla.uz$p; done   # all 200
+dc ps                                                 # all healthy
+python3 docker/scripts/opsbot.py status; python3 docker/scripts/opsbot.py security
+python3 docker/scripts/opsbot.py offsite              # new passphrase works (Telegram: «yuborildi»)
+python3 docker/scripts/opsbot.py restore-test         # new dump restores; RTO in Telegram
+gh workflow run security-scan.yml                     # from the laptop: external scan green
+```
+
+Plus: CMS login with 2FA, bot `/status`, one test form submission, the next deploy green.
+
+#### Clean up
+
+```bash
+ls -la /srv/ertaaniqla/prod/.env.bak-*               # every one of them holds leaked secrets
+shred -u /srv/ertaaniqla/prod/.env.bak-*              # only after the new .env is in the password manager
+```
+
+Delete any other copy (laptop Downloads, scratch files, old password-manager entries of the
+leaked values — except the old PII key and backup passphrase kept *labelled* for old dumps).
+Write the incident (what leaked, when, what was rotated) in `docs/DECISIONS.md` / the incident issue.
+
+#### Oldini olish (prevention)
+
+- The current `.env` is kept in the developer's password manager (secure note) and updated after
+  every change. It is **not** in any backup: without `PII_ENCRYPTION_KEYS` a restored database has
+  unreadable personal data, without `OPS_BACKUP_PASSPHRASE` the Telegram copies cannot be opened,
+  and `DJANGO_SECRET_KEY` must be recreated. Copy it only through your own terminal
+  (`ssh -t … less /srv/ertaaniqla/prod/.env`), never through a chat, e-mail or Telegram.
+- Old PII keys and old backup passphrases stay in the password manager, labelled with dates, while
+  dumps made with them exist; after that they are deleted.
+- `.env.bak-*` files are deleted once the `.env` they precede is saved in the password manager —
+  each editing script (`set_backup_passphrase.sh`, manual edits) leaves one behind.
+- Reboot after kernel / libc updates (`/xavfsizlik` → «Qayta yuklash kerak», or
+  `/var/run/reboot-required`): at night, `systemctl reboot`; measured 2027-01-01: site back in
+  ≈ 2 min, every container returns by itself (`restart: unless-stopped`), timers resume.
+- SSH keys carry a passphrase; only the developer and the GitHub deploy key are in
+  `authorized_keys`. Anyone else gets their own key line, removed when they leave.
+- 2FA on every account that can reach production: GitHub, Telegram (cloud password), Eskiz,
+  dicloud, Cloudflare.
+
 ## 5. Routine operations
 
 | When | What |
@@ -417,6 +654,7 @@ dc run --rm web python manage.py axes_reset_username NAME           # unlock aft
 | `RESTIC_PASSWORD` | `dc run --rm backup restic key add` (enter new) → update `.env` → `restic key remove <old id>` |
 | `TURNSTILE_*`, `SENTRY_DSN`, `TELEGRAM_*`, `METRICS_BASIC_AUTH`, `GRAFANA_ADMIN_PASSWORD` | update `.env` → `dc up -d` for the services that use them |
 | Deploy SSH key | new key pair → `authorized_keys` of `deploy` → GitHub secret `DEPLOY_SSH_KEY` → remove the old line |
+| After a leak of `.env` | follow §4.6: contain first, then this table in its order, with exact commands |
 | CMS user compromise | Wagtail → Users → disable; `dc run --rm web python manage.py changepassword <user>`; check revisions; rotate `DJANGO_SECRET_KEY` |
 
 ## 7. Staging and dev
@@ -572,4 +810,3 @@ one process, and keeps logs to 3 × 10 MB per service. Videos are YouTube embeds
 Watch `docker stats` the first weeks: if memory stays above 80 %, raise the VPS to 4 GB RAM (no
 reinstall). Backups must leave the server: restic to another host, or copy the nightly archive to
 the client's own disk.
-
