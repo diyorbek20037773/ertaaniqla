@@ -459,3 +459,15 @@ def test_security_headers_go_out_once() -> None:
 
     nginx_policy = re.search(r'add_header Permissions-Policy "([^"]+)"', security)
     assert nginx_policy is not None and nginx_policy.group(1) == settings.PERMISSIONS_POLICY
+
+
+def test_deploy_keeps_only_the_running_and_the_rollback_image() -> None:
+    """D-122: every deploy adds a ~1.5 GB tagged image and `image prune` never removes one (45
+    piled up, 20 GB). After a deploy only the running and the rollback image of the repo stay."""
+    script = (ROOT / "docker/scripts/deploy.sh").read_text(encoding="utf-8")
+    cleanup = script[script.index('rollback="') : script.index("REMOTE\n}")]
+    assert "sed -n 's/^WEB_IMAGE=//p' .deploy.prev.env" in cleanup
+    assert '''"${IMAGE_BASE}"''' in cleanup  # only this repository's images
+    assert 'grep -vxF -e "\\${WEB_IMAGE}" -e "\\${rollback:-none}"' in cleanup
+    assert "xargs -r docker rmi " in cleanup and "rmi -f" not in cleanup  # in-use images stay
+    assert script.index("> .deploy.env") < script.index('rollback="')  # after the state is saved

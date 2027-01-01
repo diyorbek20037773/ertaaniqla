@@ -84,6 +84,13 @@ if [[ "\${previous}" != "\${WEB_IMAGE}" ]]; then
   echo "WEB_IMAGE=\${previous:-none}" > .deploy.prev.env
 fi
 echo "WEB_IMAGE=\${WEB_IMAGE}" > .deploy.env
+# Keep only the running image and the rollback one of this repository: every deploy adds ~1.5 GB
+# and "image prune" never removes a tagged image (45 had piled up, 20 GB, by 2027-01; D-122).
+# No -f: an image some container (dev / staging on the same host) still uses is refused and kept.
+rollback="\$(sed -n 's/^WEB_IMAGE=//p' .deploy.prev.env 2>/dev/null || true)"
+docker images --format '{{.Repository}}:{{.Tag}}' "${IMAGE_BASE}" \
+  | grep -vxF -e "\${WEB_IMAGE}" -e "\${rollback:-none}" \
+  | xargs -r docker rmi >/dev/null 2>&1 || true
 docker image prune -f --filter "until=168h" >/dev/null || true
 echo "deployed \${WEB_IMAGE} (previous: \${previous:-none})"
 REMOTE
