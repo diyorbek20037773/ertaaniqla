@@ -272,3 +272,31 @@ def test_dns_outage_restarts_no_container(monkeypatch: pytest.MonkeyPatch, no_sl
 )
 def test_sources(referer: str, ua: str, source: str) -> None:
     assert opsbot.source_of(referer, ua, HOSTS) == source
+
+
+def test_morning_report_sends_the_technical_summary_to_the_client_too(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    config = opsbot.Config(
+        token="t",
+        alert_chats=["1"],
+        report_chats=["2", "1"],
+        site="https://ertaaniqla.uz",
+        state_dir=tmp_path,
+    )
+    sent: list[tuple[list[str], str]] = []
+    fake_shield = type(sys)("opsshield")
+    fake_shield.tech_digest = lambda config, at: "DIGEST"  # type: ignore[attr-defined]
+    monkeypatch.setitem(sys.modules, "opsshield", fake_shield)
+    monkeypatch.setattr(opsbot.Config, "load", classmethod(lambda cls: config))
+    monkeypatch.setattr(opsbot, "report", lambda config, day: "VISITORS")
+    monkeypatch.setattr(
+        opsbot, "telegram_send", lambda token, chats, text: sent.append((list(chats), text))
+    )
+
+    assert opsbot.main(["opsbot.py", "report"]) == 0
+    assert sent[1] == (["1", "2"], "DIGEST")  # developer and client, each once
+
+    sent.clear()
+    assert opsbot.main(["opsbot.py", "report", "2026-12-28"]) == 0  # a re-run for one day
+    assert [text for _, text in sent] == ["VISITORS"]

@@ -851,10 +851,12 @@ def main(argv: list[str]) -> int:
         text = report(config, day)
         print(text)
         telegram_send(config.token, config.report_chats + config.alert_chats, text)
-        if len(argv) <= 2:  # the scheduled morning run: the developer's technical summary too
+        if len(argv) <= 2:  # the scheduled morning run: the technical summary too
             import opsshield
 
-            telegram_send(config.token, config.alert_chats, opsshield.tech_digest(config, now()))
+            # the client sees the server and the attacks it turned away, too (D-121)
+            digest_chats = list(dict.fromkeys(config.alert_chats + config.report_chats))
+            telegram_send(config.token, digest_chats, opsshield.tech_digest(config, now()))
         return 0
     if command == "test":
         telegram_send(

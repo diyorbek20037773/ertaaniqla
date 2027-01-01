@@ -1012,7 +1012,7 @@ def format_status(config: ob.Config, at: dt.datetime) -> str:
 
 
 def tech_digest(config: ob.Config, at: dt.datetime) -> str:
-    """The developer's morning summary: availability, security, backups, resources."""
+    """The morning summary for the developer and the client: availability, security, backups."""
     facts = security_facts(config)
     samples = load_samples(config.state_dir / "metrics.jsonl", at.timestamp() - 86400)
     lines = [
